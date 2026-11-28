@@ -94,6 +94,14 @@ $WwwSuffixLabels  = [System.Collections.Generic.HashSet[string]]::new([string[]]
 $CleanDomainRegex = [regex]'^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$'
 $IpRegex          = [regex]'^\d{1,3}(\.\d{1,3}){3}$'
 
+# Pinned AdGuard Home build (Windows amd64 zip); the download is refused unless its SHA256 matches.
+$AdGuardVersion = 'v1.0.0'
+$AdGuardSha256  = '538f3863db11a054087e8b31eb7417a2c4b09a4cb689e29d59a49105dad45521'
+$AdGuardDir     = "$env:ProgramFiles\AdGuardHome"
+$AdGuardUser    = 'gb'
+# bcrypt of a random password that was discarded: nobody can log in to the API or web UI, on purpose; everything is set through this file
+$AdGuardPasswordHash = '$2y$10$FkI/7a58Yl02jn5gGZWLjudmMcMg8QnuxRzZ0qfH6NenRxwkDORki'
+
 function ConvertTo-CleanDomain {
     <# Normalizes one raw line into a bare domain, or returns $null if the line is not a blockable domain. #>
     param([string] $Line)
@@ -290,6 +298,52 @@ function Test-FileSha256 {
     <# True when the file's SHA256 equals $Expected (case-insensitive). #>
     param([string] $Path, [string] $Expected)
     return [string]::Equals((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash, $Expected.Trim(), [StringComparison]::OrdinalIgnoreCase)
+}
+
+function New-AdGuardYaml {
+    <# AdGuardHome.yaml text for the pinned AdGuard Home version: DNS on $BindHosts:$DnsPort, one local filter file, one user.
+       Same input, same output. Paths and the hash are single-quoted with ' doubled, as YAML requires. #>
+    param(
+        [string[]] $Upstream, [string] $User, [string] $PasswordHash, [string] $RulesPath,
+        [int] $DnsPort = 53, [string] $HttpAddress = '127.0.0.1:3000', [string[]] $BindHosts = @('127.0.0.1', '::1')
+    )
+    $q = { param($v) "'" + ([string]$v).Replace("'", "''") + "'" }
+    $bind = ($BindHosts | ForEach-Object { '    - ' + (& $q $_) }) -join "`n"
+    $ups = ($Upstream | ForEach-Object { '    - ' + (& $q $_) }) -join "`n"
+    $rules = & $q $RulesPath
+    $text = @"
+http:
+  address: $(& $q $HttpAddress)
+users:
+  - name: $(& $q $User)
+    password: $(& $q $PasswordHash)
+dns:
+  bind_hosts:
+$bind
+  port: $DnsPort
+  upstream_dns:
+$ups
+  bootstrap_dns: []
+querylog:
+  interval: 24h
+  enabled: true
+filters:
+  - enabled: true
+    url: $rules
+    name: gb-rules
+    id: 1
+whitelist_filters: []
+user_rules: []
+filtering:
+  protection_enabled: true
+  filtering_enabled: true
+  filters_update_interval: 1
+  blocking_mode: default
+  safe_fs_patterns:
+    - $rules
+schema_version: 35
+"@
+    return ($text -split "`r?`n") -join "`n"
 }
 
 function ConvertTo-SavedDns {
