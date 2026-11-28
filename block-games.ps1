@@ -52,7 +52,8 @@
     release's checksums.txt. For trying a new version on one PC: the next task run goes back to the pinned one.
 
 .PARAMETER Watchdog
-    Used by the scheduled task "GameBlockWatchdog" (not yet implemented in this version).
+    Used by the scheduled task "GameBlockWatchdog": one local pass, never downloads anything. Keeps DNS working:
+    restarts AdGuard, follows school DNS changes, and falls back to the previous DNS (unfiltered) in an emergency.
 
 .PARAMETER SkipBrowserPolicy
     Do not touch browser DNS-over-HTTPS policies.
@@ -86,6 +87,9 @@ param(
     [switch]   $SkipBrowserPolicy,
     [string]   $HostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
 )
+
+# this script's own text, for the local watchdog copy (empty when it cannot be read; see Get-SelfScriptText)
+try { $script:SelfText = $MyInvocation.MyCommand.ScriptBlock.ToString() } catch { $script:SelfText = '' }
 
 $RequestedAdGuardVersion = $AdGuardVersion   # the pinned constant below reuses this name
 $ScriptUrl   = 'https://raw.githubusercontent.com/VladislavSournine/gb/main/block-games.ps1'
@@ -348,14 +352,25 @@ function Remove-BlockSection {
 }
 
 function Get-TaskCommand {
-    <# The command the scheduled task runs: always fetches the latest script from GitHub.
-       PS 5.1 on some PCs doesn't offer TLS 1.2 by default and GitHub closes the connection. #>
-    param([string] $Url)
-    return "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing '$Url'))) -FromTask"
+    <# The command the scheduled task runs: fetches the latest script from GitHub; with no answer it runs the local
+       copy (the watchdog file is the full script), whose start-up check can restore DNS and then reach GitHub.
+       No double quotes: the text goes into -Command "...". PS 5.1 on some PCs doesn't offer TLS 1.2 by default. #>
+    param([string] $Url, [string] $LocalPath)
+    $u = $Url.Replace("'", "''"); $l = $LocalPath.Replace("'", "''")
+    return '[Net.ServicePointManager]::SecurityProtocol = ''Tls12''; $c = $null; ' +
+        "try { `$c = Invoke-RestMethod -UseBasicParsing -TimeoutSec 60 '$u' } catch { }; " +
+        'if ($c) { & ([scriptblock]::Create($c)) -FromTask } ' +
+        "elseif (Test-Path -LiteralPath '$l') { & '$l' -FromTask }"
+}
+
+function Get-WatchdogTaskCommand {
+    <# Arguments of the watchdog task: runs the local file, nothing is downloaded. #>
+    param([string] $Path)
+    return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Path`" -Watchdog"
 }
 
 function Install-GameBlockTask {
-    $cmd      = Get-TaskCommand $ScriptUrl
+    $cmd      = Get-TaskCommand $ScriptUrl "$AdGuardDir\gb-watchdog.ps1"
     $action   = New-ScheduledTaskAction -Execute 'powershell.exe' `
                 -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$cmd`""
     $boot     = New-ScheduledTaskTrigger -AtStartup
@@ -622,7 +637,11 @@ function Restore-AdapterDns {
                 try {
                     $idx = $up[$guid].ifIndex
                     if ($v4.Trim() -eq 'dhcp' -and $v6.Trim() -eq 'dhcp') { Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses -ErrorAction Stop }
-                    else { Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @($s4 + $s6) -ErrorAction Stop }
+                    else {
+                        # reset first: setting only IPv4 servers would leave ::1 live on an adapter that had no IPv6 DNS
+                        Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses -ErrorAction Stop
+                        Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @($s4 + $s6) -ErrorAction Stop
+                    }
                 } catch { Write-Warning "DNS of adapter $guid restored in the registry, not applied live: $($_.Exception.Message)" }
             }
             if (-not $KeepSaved) { Remove-Item -Path $key -Recurse -Force -ErrorAction Stop }
@@ -825,7 +844,135 @@ function Update-AdGuard {
     if ($newExe) { Remove-Item "$AdGuardDir\download" -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function Install-Watchdog { }   # Task 5 fills this in
+# --- watchdog ---
+
+function Test-WatchdogScriptText {
+    <# True when $Text parses without errors and defines Invoke-Watchdog. #>
+    param([string] $Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    $errors = $null
+    [void][Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$errors)
+    return (-not $errors -and $Text.Contains('function Invoke-Watchdog'))
+}
+
+function Get-SelfScriptText {
+    <# The full text of this script: the running copy when it is usable, else a download from $ScriptUrl. Throws if neither is. #>
+    if (Test-WatchdogScriptText $script:SelfText) { return [string]$script:SelfText }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $t = Invoke-RestMethod -UseBasicParsing -TimeoutSec 60 -Uri $ScriptUrl
+    if (-not (Test-WatchdogScriptText ([string]$t))) { throw "The script text from $ScriptUrl is not usable for the watchdog." }
+    return [string]$t
+}
+
+function Install-Watchdog {
+    <# Writes the full script next to AdGuard (only when it changed) and registers the SYSTEM task "GameBlockWatchdog":
+       at startup and every 5 minutes. The local copy runs offline, and also is the fallback of the daily task. #>
+    Initialize-SecureDir $AdGuardDir
+    $path = "$AdGuardDir\gb-watchdog.ps1"
+    $text = Get-SelfScriptText
+    $same = $false
+    if (Test-Path -LiteralPath $path -PathType Leaf) { try { $same = [string]::Equals([IO.File]::ReadAllText($path), $text, [StringComparison]::Ordinal) } catch { } }
+    if (-not $same) { [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($true)) }   # BOM: 5.1 reads non-ASCII right
+
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (Get-WatchdogTaskCommand $path)
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    # 5.1 needs RepetitionDuration together with RepetitionInterval; MaxValue means "forever" on Windows 10+, older Windows gets 10 years
+    try { $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration ([TimeSpan]::MaxValue) }
+    catch { $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650) }
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -MultipleInstances IgnoreNew
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName 'GameBlockWatchdog' -Action $action -Trigger @($boot, $every) -Settings $settings `
+        -Principal $principal -Description 'Keeps DNS working: restarts AdGuard Home, falls back to the previous DNS if it fails' -Force | Out-Null
+    Write-Host "Watchdog installed: task 'GameBlockWatchdog' runs at startup and every 5 minutes." -ForegroundColor Green
+}
+
+function Write-WatchdogLog {
+    <# One timestamped line in watchdog.log; the file moves to watchdog.log.1 when it is over 1 MB. #>
+    param([string] $Message)
+    $log = "$LogDir\watchdog.log"
+    if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 1MB) { Move-Item -LiteralPath $log -Destination "$log.1" -Force }
+    Add-Content -LiteralPath $log -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Message" -Encoding UTF8
+}
+
+function Test-ResolvesA {
+    <# True when github.com has an A record from $Server. #>
+    param([string] $Server)
+    if (-not $Server) { return $false }
+    try { return [bool]@(Resolve-DnsName github.com -Server $Server -DnsOnly -QuickTimeout -Type A -ErrorAction Stop | Where-Object { $_.Type -eq 'A' }).Count }
+    catch { return $false }
+}
+
+function Invoke-Watchdog {
+    <# One local pass: never downloads anything, logs only when something happens. #>
+    if (-not (Test-Path $StateKey)) { return }   # gb was never installed here
+
+    $killed = Stop-PortSquatters
+    if ($killed -gt 0) { Write-WatchdogLog "stopped $killed user process(es) holding port 53" }
+
+    # 1. school DNS changed -> new config
+    $targets = @(Get-AdapterDnsTargets)
+    $upstream = @(Get-DhcpUpstream $targets)
+    if ($upstream.Count -eq 0) { $upstream = @(ConvertFrom-DhcpNameServer (Get-StateValue 'Upstream')) }
+    $saved = Get-StateValue 'Upstream'
+    if ($upstream.Count -gt 0 -and ($upstream -join ',') -ne $saved) {
+        $yaml = (New-AdGuardYaml -Upstream $upstream -User $AdGuardUser -PasswordHash $AdGuardPasswordHash -RulesPath "$AdGuardDir\gb-rules.txt") + "`n"
+        Write-AdGuardFile "$AdGuardDir\AdGuardHome.yaml" $yaml
+        Set-StateValue 'ConfigHash' (Get-TextSha256 $yaml)
+        Set-StateValue 'Upstream' ($upstream -join ',')
+        Restart-Service AdGuardHome -Force -ErrorAction SilentlyContinue
+        $ok = Wait-AdGuardHealthy -TimeoutSec 30
+        Write-WatchdogLog "upstream changed to $($upstream -join ','), AdGuard restarted (healthy: $ok)"
+    }
+
+    # 2. checks
+    $health = $false; try { $health = [bool](Wait-AdGuardHealthy -TimeoutSec 3) } catch { }
+    $via = Test-ResolvesA '127.0.0.1'
+    $direct = Test-ResolvesA ([string]($upstream | Select-Object -First 1))
+    $emergency = ((Get-StateValue 'Emergency') -eq '1')
+    $fails = 0; [void][int]::TryParse((Get-StateValue 'UpstreamFails'), [ref]$fails)
+
+    # 3. act
+    $action = Get-WatchdogAction -Health $health -ViaAdGuard $via -Direct $direct -UpstreamFails $fails -Emergency $emergency
+    switch ($action) {
+        'None' { if ($via) { Set-StateValue 'UpstreamFails' '0' } }
+        'Restore' {
+            Set-AdapterDnsToAdGuard $targets
+            Set-StateValue 'Emergency' '0'; Set-StateValue 'UpstreamFails' '0'
+            $emergency = $false
+            Write-WatchdogLog 'AdGuard is healthy again: DNS switched back to it'
+        }
+        'RefreshUpstream' {
+            Set-StateValue 'UpstreamFails' ([string]($fails + 1))
+            Restart-Service AdGuardHome -Force -ErrorAction SilentlyContinue
+            Write-WatchdogLog "AdGuard answers but cannot resolve (fail $($fails + 1)): service restarted"
+        }
+        'Restart' {
+            Write-WatchdogLog 'AdGuard is not healthy: repairing'
+            $health = [bool](Repair-AdGuard -TimeoutSec 3)
+            if (-not $health -and $direct -and -not $emergency) {
+                Enter-DnsEmergency; $emergency = $true
+                Write-WatchdogLog 'emergency: DNS restored to previous servers (unfiltered)'
+            }
+        }
+        'Emergency' {
+            if (-not $emergency) {
+                Enter-DnsEmergency; $emergency = $true
+                Write-WatchdogLog 'emergency: AdGuard cannot resolve, DNS restored to previous servers (unfiltered)'
+            }
+        }
+    }
+
+    # 4. new adapters (USB Ethernet etc.), only while AdGuard is usable
+    if (-not $emergency -and $health) {
+        $new = @($targets | Where-Object { -not (Test-PointsToLoopback (Get-AdapterRegValue $_.InterfaceGuid 'Tcpip' 'NameServer')) })
+        if ($new.Count -gt 0) {
+            Save-AdapterDns $new
+            Set-AdapterDnsToAdGuard $new
+            Write-WatchdogLog "switched new adapter(s) to AdGuard: $(($new | ForEach-Object { $_.Name }) -join ', ')"
+        }
+    }
+}
 
 function Remove-OldHostsBlock {
     <# Removes the old GAME-BLOCK section from hosts. Returns $true when hosts was changed (the caller flushes DNS once). #>
@@ -953,6 +1100,12 @@ function Invoke-GameBlock {
 
 # Run unless dot-sourced (tests dot-source the file to load the functions only).
 if ($MyInvocation.InvocationName -ne '.') {
+    if ($Watchdog) {
+        # the task must never fail loudly, and never downloads anything
+        try { Initialize-SecureDir $LogDir; Invoke-Watchdog }
+        catch { try { Write-WatchdogLog "error: $($_.Exception.Message)" } catch { } }
+        exit 0
+    }
     if ($FromTask) {
         # an unsafe log folder must not stop the block update itself: run without a log then
         $logOk = $true
