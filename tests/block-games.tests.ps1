@@ -176,5 +176,31 @@ Assert-Equal 'saved dns round-trip: servers -> text' '1.1.1.1,8.8.8.8' (ConvertT
 Assert-Equal 'saved dns round-trip: text -> servers' @('1.1.1.1', '8.8.8.8') (ConvertFrom-SavedDns -Value '1.1.1.1,8.8.8.8')
 Assert-Equal 'saved dns round-trip: servers both ways' @('1.1.1.1', '8.8.8.8') (ConvertFrom-SavedDns -Value (ConvertTo-SavedDns -Servers @('1.1.1.1', '8.8.8.8')))
 
+# --- New-AdGuardYaml / AdGuard constants ---
+$rp = 'C:\Program Files\AdGuardHome\gb-rules.txt'
+$yaml = New-AdGuardYaml -Upstream @('10.0.0.1', '10.0.0.2') -User 'gb' -PasswordHash '$2y$10$abc' -RulesPath $rp
+$qrp = [regex]::Escape("'$rp'")
+Assert-Equal 'agh yaml: schema_version 35'       $true ($yaml -match '(?m)^schema_version: 35\s*$')
+Assert-Equal 'agh yaml: dns port 53'             $true ($yaml -match '(?m)^\s*port: 53\s*$')
+Assert-Equal 'agh yaml: http address'            $true ($yaml -match '(?m)^\s*address: 127\.0\.0\.1:3000\s*$')
+Assert-Equal 'agh yaml: protection_enabled'      $true ($yaml -match '(?m)^\s*protection_enabled: true\s*$')
+Assert-Equal 'agh yaml: filtering_enabled'       $true ($yaml -match '(?m)^\s*filtering_enabled: true\s*$')
+Assert-Equal 'agh yaml: filters_update_interval 1' $true ($yaml -match '(?m)^\s*filters_update_interval: 1\s*$')
+Assert-Equal 'agh yaml: bind_hosts has 127.0.0.1' $true ($yaml -match '(?ms)bind_hosts:.*?^\s*-\s*''?127\.0\.0\.1''?\s*$')
+Assert-Equal 'agh yaml: bind_hosts has ::1'      $true ($yaml -match '(?ms)bind_hosts:.*?^\s*-\s*''?::1''?\s*$')
+Assert-Equal 'agh yaml: upstream 10.0.0.1'       $true ($yaml -match '(?m)^\s*-\s*''?10\.0\.0\.1''?\s*$')
+Assert-Equal 'agh yaml: upstream 10.0.0.2'       $true ($yaml -match '(?m)^\s*-\s*''?10\.0\.0\.2''?\s*$')
+Assert-Equal 'agh yaml: filter url is quoted rules path' $true ($yaml -match "(?m)^\s*url:\s*$qrp\s*$")
+Assert-Equal 'agh yaml: safe_fs_patterns has quoted rules path' $true ($yaml -match "(?ms)safe_fs_patterns:.*?^\s*-\s*$qrp\s*$")
+Assert-Equal 'agh yaml: user name'               $true ($yaml -match '(?m)^\s*-\s*name:\s*''?gb''?\s*$')
+Assert-Equal 'agh yaml: password hash'           $true ($yaml.Contains('$2y$10$abc'))
+$yaml2 = New-AdGuardYaml -Upstream @('10.0.0.1', '10.0.0.2') -User 'gb' -PasswordHash '$2y$10$abc' -RulesPath $rp
+Assert-Equal 'agh yaml: deterministic'           $yaml $yaml2
+$yaml5354 = New-AdGuardYaml -Upstream @('10.0.0.1') -User 'gb' -PasswordHash '$2y$10$abc' -RulesPath $rp -DnsPort 5354
+Assert-Equal 'agh yaml: custom DnsPort'          $true ($yaml5354 -match '(?m)^\s*port: 5354\s*$')
+Assert-Equal 'agh const: version'                'v1.0.0' $AdGuardVersion
+Assert-Equal 'agh const: sha256'                 '538f3863db11a054087e8b31eb7417a2c4b09a4cb689e29d59a49105dad45521' $AdGuardSha256
+Assert-Equal 'agh const: password hash is bcrypt cost 10' $true ($AdGuardPasswordHash -match '^\$2[aby]\$10\$.{53}$')
+
 if ($script:failed) { Write-Host "$script:failed test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All tests passed' -ForegroundColor Green
