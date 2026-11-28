@@ -16,6 +16,9 @@ Plan: `docs/superpowers/plans/2026-11-28-adguard-windows.md`
 
 ## Later (not started)
 
+- `GameBlock` task: extra trigger at user logon, so a student's logon pulls fresh lists
+- Admins unfiltered: switch adapter DNS by the active console session (logon / unlock / session switch + watchdog): any non-admin account → AdGuard, members of Administrators → previous DNS; the watchdog must respect it
+
 - `gb add <url>`: prefilled GitHub issue form + Action → `custom-block.txt`
 - `gb check`: BitLocker, student admin rights, exe from user folders
 - macOS version (separate rules: Roblox allowed)
