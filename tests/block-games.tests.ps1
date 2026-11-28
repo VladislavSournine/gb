@@ -182,7 +182,7 @@ $yaml = New-AdGuardYaml -Upstream @('10.0.0.1', '10.0.0.2') -User 'gb' -Password
 $qrp = [regex]::Escape("'$rp'")
 Assert-Equal 'agh yaml: schema_version 35'       $true ($yaml -match '(?m)^schema_version: 35\s*$')
 Assert-Equal 'agh yaml: dns port 53'             $true ($yaml -match '(?m)^\s*port: 53\s*$')
-Assert-Equal 'agh yaml: http address'            $true ($yaml -match '(?m)^\s*address: 127\.0\.0\.1:3000\s*$')
+Assert-Equal 'agh yaml: http address'            $true ($yaml -match "(?m)^\s*address: '?127\.0\.0\.1:3000'?\s*$")
 Assert-Equal 'agh yaml: protection_enabled'      $true ($yaml -match '(?m)^\s*protection_enabled: true\s*$')
 Assert-Equal 'agh yaml: filtering_enabled'       $true ($yaml -match '(?m)^\s*filtering_enabled: true\s*$')
 Assert-Equal 'agh yaml: filters_update_interval 1' $true ($yaml -match '(?m)^\s*filters_update_interval: 1\s*$')
