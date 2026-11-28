@@ -156,19 +156,22 @@ Assert-Equal 'watchdog: network down in emergency -> None' 'None' (Get-WatchdogA
 Assert-Equal 'dhcp: contract example'   @('10.0.0.1', '10.0.0.2') (ConvertFrom-DhcpNameServer -Values @('10.0.0.1 10.0.0.2', '10.0.0.1'))
 Assert-Equal 'dhcp: loopback/junk dropped' @('10.0.0.1') (ConvertFrom-DhcpNameServer -Values @('::1', '127.0.0.1', 'junk', '10.0.0.1'))
 Assert-Equal 'dhcp: comma separated'    @('8.8.8.8', '1.1.1.1') (ConvertFrom-DhcpNameServer -Values @('8.8.8.8,1.1.1.1'))
-Assert-Equal 'dhcp: null -> empty'      0 @(ConvertFrom-DhcpNameServer -Values $null).Count
+Assert-Equal 'dhcp: null -> empty'      0 (ConvertFrom-DhcpNameServer -Values $null).Count
 
 # --- Test-KillablePortOwner ---
-Assert-Equal 'port owner: AdGuardHome not killable'  $false (Test-KillablePortOwner -ProcessName 'AdGuardHome' -OwnerSid 'S-1-5-21-1-2-3-1001')
-Assert-Equal 'port owner: AdGuardHome as SYSTEM'     $false (Test-KillablePortOwner -ProcessName 'AdGuardHome' -OwnerSid 'S-1-5-18')
-Assert-Equal 'port owner: SYSTEM not killable'       $false (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-18')
-Assert-Equal 'port owner: LocalService not killable' $false (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-19')
-Assert-Equal 'port owner: NetworkService not killable' $false (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-20')
-Assert-Equal 'port owner: user process killable'     $true  (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-21-1-2-3-1001')
+$user = 'S-1-5-21-1-2-3-1001'
+Assert-Equal 'port owner: service pid not killable'  $false (Test-KillablePortOwner -ProcessId 500 -ServicePid 500 -OwnerSid $user)
+Assert-Equal 'port owner: SYSTEM not killable'       $false (Test-KillablePortOwner -ProcessId 600 -ServicePid 500 -OwnerSid 'S-1-5-18')
+Assert-Equal 'port owner: LocalService not killable' $false (Test-KillablePortOwner -ProcessId 600 -ServicePid 500 -OwnerSid 'S-1-5-19')
+Assert-Equal 'port owner: NetworkService not killable' $false (Test-KillablePortOwner -ProcessId 600 -ServicePid 500 -OwnerSid 'S-1-5-20')
+Assert-Equal 'port owner: unknown owner not killable' $false (Test-KillablePortOwner -ProcessId 600 -ServicePid 500 -OwnerSid '')
+Assert-Equal 'port owner: user process killable'     $true  (Test-KillablePortOwner -ProcessId 600 -ServicePid 500 -OwnerSid $user)
+Assert-Equal 'port owner: user process while service down' $true (Test-KillablePortOwner -ProcessId 600 -ServicePid 0 -OwnerSid $user)
+Assert-Equal 'port owner: renamed student exe still killable' $true (Test-KillablePortOwner -ProcessId 700 -ServicePid 500 -OwnerSid $user)
 
 # --- ConvertTo-SavedDns / ConvertFrom-SavedDns ---
 Assert-Equal 'saved dns round-trip: empty -> dhcp'   'dhcp' (ConvertTo-SavedDns -Servers @())
-Assert-Equal 'saved dns round-trip: dhcp -> empty'   0 @(ConvertFrom-SavedDns -Value 'dhcp').Count
+Assert-Equal 'saved dns round-trip: dhcp -> empty'   0 (ConvertFrom-SavedDns -Value 'dhcp').Count
 Assert-Equal 'saved dns round-trip: servers -> text' '1.1.1.1,8.8.8.8' (ConvertTo-SavedDns -Servers @('1.1.1.1', '8.8.8.8'))
 Assert-Equal 'saved dns round-trip: text -> servers' @('1.1.1.1', '8.8.8.8') (ConvertFrom-SavedDns -Value '1.1.1.1,8.8.8.8')
 Assert-Equal 'saved dns round-trip: servers both ways' @('1.1.1.1', '8.8.8.8') (ConvertFrom-SavedDns -Value (ConvertTo-SavedDns -Servers @('1.1.1.1', '8.8.8.8')))

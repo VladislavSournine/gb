@@ -276,10 +276,12 @@ function Get-WatchdogAction {
 }
 
 function Test-KillablePortOwner {
-    <# False for AdGuardHome itself and for system accounts (SYSTEM, LocalService, NetworkService): never kill those
-       to free port 53. True for any other (user) process. #>
-    param([string] $ProcessName, [string] $OwnerSid)
-    if ($ProcessName -ieq 'AdGuardHome') { return $false }
+    <# True only for a user process holding port 53. False for the AdGuardHome service process ($ServicePid, 0 when the
+       service is not running), for system accounts (SYSTEM, LocalService, NetworkService) and for an unknown owner.
+       The process name is never trusted: a student can name their own resolver AdGuardHome.exe. #>
+    param([int] $ProcessId, [int] $ServicePid, [string] $OwnerSid)
+    if ($ServicePid -gt 0 -and $ProcessId -eq $ServicePid) { return $false }
+    if ([string]::IsNullOrWhiteSpace($OwnerSid)) { return $false }
     if ($OwnerSid -in @('S-1-5-18', 'S-1-5-19', 'S-1-5-20')) { return $false }
     return $true
 }

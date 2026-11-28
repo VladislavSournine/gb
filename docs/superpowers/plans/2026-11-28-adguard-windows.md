@@ -66,10 +66,10 @@ Add one equal-file case and one different-file case.
 - Test: `tests/block-games.tests.ps1`
 
 **Interfaces:**
-- Produces, as in contract items 3, 5, 5b and 6: `ConvertFrom-DhcpNameServer -Values [string[]]` → `[string[]]`; `Get-WatchdogAction -Health -ViaAdGuard -Direct [bool] -UpstreamFails [int] -Emergency [bool]` → `[string]`; `Test-KillablePortOwner -ProcessName [string] -OwnerSid [string]` → `[bool]`; `Test-FileSha256 -Path -Expected` → `[bool]`.
+- Produces, as in contract items 3, 5, 5b and 6: `ConvertFrom-DhcpNameServer -Values [string[]]` → `[string[]]`; `Get-WatchdogAction -Health -ViaAdGuard -Direct [bool] -UpstreamFails [int] -Emergency [bool]` → `[string]`; `Test-KillablePortOwner -ProcessId [int] -ServicePid [int] -OwnerSid [string]` → `[bool]`; `Test-FileSha256 -Path -Expected` → `[bool]`.
 - Produces: `ConvertTo-SavedDns -Servers [string[]]` → `[string]` (`'dhcp'` for an empty list, otherwise comma-joined) and `ConvertFrom-SavedDns -Value [string]` → `[string[]]` (empty for `'dhcp'`).
 
-- [ ] **Step 1: Write failing tests.** Cover every row of contract item 5, including `Assert-Equal 'watchdog: network down -> None' 'None' (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $false -UpstreamFails 5 -Emergency $false)`, `'RefreshUpstream'` at UpstreamFails 1 and `'Emergency'` at 2, `'Restore'` when emergency and healthy, `'Restart'` when Health is false. DHCP: the contract example plus `'::1'`, `'127.0.0.1'` and `'junk'` dropped, comma-separated input, `$null` input → empty. Port owner: `AdGuardHome`/any SID → false, `powershell`/`S-1-5-18` → false, `S-1-5-19` and `S-1-5-20` → false, `powershell`/`S-1-5-21-1-2-3-1001` → true. SHA: a temp file with known content (`'abc'` without newline = `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`), with an upper-case expected value → true, and a wrong value → false. Saved DNS round-trip: `@()` ↔ `'dhcp'` and `@('1.1.1.1','8.8.8.8')` ↔ `'1.1.1.1,8.8.8.8'`.
+- [ ] **Step 1: Write failing tests.** Cover every row of contract item 5, including `Assert-Equal 'watchdog: network down -> None' 'None' (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $false -UpstreamFails 5 -Emergency $false)`, `'RefreshUpstream'` at UpstreamFails 1 and `'Emergency'` at 2, `'Restore'` when emergency and healthy, `'Restart'` when Health is false. DHCP: the contract example plus `'::1'`, `'127.0.0.1'` and `'junk'` dropped, comma-separated input, `$null` input → empty. Port owner: see contract 5b (service PID, system SIDs, empty SID → false; user SID → true, even for a renamed exe). SHA: a temp file with known content (`'abc'` without newline = `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`), with an upper-case expected value → true, and a wrong value → false. Saved DNS round-trip: `@()` ↔ `'dhcp'` and `@('1.1.1.1','8.8.8.8')` ↔ `'1.1.1.1,8.8.8.8'`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.** Validate IPs with `[Net.IPAddress]::TryParse` and keep IPv4 only. For SHA use `Get-FileHash -Algorithm SHA256`.
 - [ ] **Step 4: Run, expect PASS.**
@@ -149,7 +149,7 @@ Add one equal-file case and one different-file case.
 - [ ] **Step 3: Implement `Invoke-Watchdog`.** Follow the design steps 1–6:
   - Keep `UpstreamFails` and `Emergency` in `HKLM:\SOFTWARE\GameBlock`.
   - Run the checks with `Resolve-DnsName -DnsOnly -QuickTimeout`, using `-Server 127.0.0.1` for Health and ViaAdGuard and `-Server <first DHCP DNS>` for Direct.
-  - Find the port owner with `Get-NetUDPEndpoint -LocalPort 53` plus `Get-CimInstance Win32_Process` → `GetOwnerSid`.
+  - Find the port owner with `Get-NetUDPEndpoint -LocalPort 53` (OwningProcess) plus `Get-CimInstance Win32_Process` → `GetOwnerSid`, service PID from `Get-CimInstance Win32_Service -Filter "Name=AdGuardHome"`.
   - Act as follows: `Restart` → restart and re-check once, then `Emergency` if still not healthy and Direct is true; `Emergency` → `Restore-AdapterDns` and set the flag; `Restore` → `Set-AdapterDnsToAdGuard` and clear the flag; `RefreshUpstream` → regenerate the yaml with the new upstream and restart.
   - When not in emergency mode, switch new adapters too.
   - In `-Watchdog` mode the script must never download anything.

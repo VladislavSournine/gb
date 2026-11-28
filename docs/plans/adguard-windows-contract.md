@@ -12,7 +12,7 @@ Design: `docs/superpowers/specs/2026-11-28-adguard-windows-design.md`
    - Health✓, ViaAdGuard✗, Direct✓ → `RefreshUpstream` while UpstreamFails < 2, else `Emergency`.
    - Health✗ → `Restart`. The caller re-checks; if still ✗ and Direct✓ → `Emergency`.
    - ViaAdGuard✗ and Direct✗ → `None` (network down).
-5b. **`Test-KillablePortOwner -ProcessName -OwnerSid` → `bool`**: `$false` for `AdGuardHome` and for the system accounts SYSTEM `S-1-5-18`, LocalService `S-1-5-19` and NetworkService `S-1-5-20`. `$true` for any other (user) process.
+5b. **`Test-KillablePortOwner -ProcessId [int] -ServicePid [int] -OwnerSid [string]` → `bool`**: `$false` when the process is the AdGuardHome service process (`ProcessId -eq ServicePid`), when it is owned by SYSTEM `S-1-5-18`, LocalService `S-1-5-19` or NetworkService `S-1-5-20`, or when its owner is unknown (empty SID). `$true` only for a user process. The process name is never trusted: a student can rename their own exe.
 6. **`Test-FileSha256 -Path -Expected` → `bool`**, case-insensitive.
 7. **Errors.** In each case nothing is changed:
    - SHA256 mismatch → throw; the installed AdGuard and DNS stay as they are.
