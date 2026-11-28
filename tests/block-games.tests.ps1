@@ -147,6 +147,24 @@ Assert-Equal 'install: different version -> download'           $true  (Test-Nee
 Assert-Equal 'install: null installed -> download'              $true  (Test-NeedsAdGuardInstall -InstalledVersion $null -WantedVersion 'v1.0.0')
 Assert-Equal 'install: empty installed -> download'             $true  (Test-NeedsAdGuardInstall -InstalledVersion '' -WantedVersion 'v1.0.0')
 
+# --- Test-AdGuardVersionFormat ---
+Assert-Equal 'version: v1.0.0'         $true  (Test-AdGuardVersionFormat 'v1.0.0')
+Assert-Equal 'version: v1.10.2'        $true  (Test-AdGuardVersionFormat 'v1.10.2')
+Assert-Equal 'version: v1.0 rejected'  $false (Test-AdGuardVersionFormat 'v1.0')
+Assert-Equal 'version: no v rejected'  $false (Test-AdGuardVersionFormat '1.0.0')
+Assert-Equal 'version: path rejected'  $false (Test-AdGuardVersionFormat 'v1.0.0/../x')
+Assert-Equal 'version: trailing space' $false (Test-AdGuardVersionFormat 'v1.0.0 ')
+Assert-Equal 'version: trailing newline' $false (Test-AdGuardVersionFormat "v1.0.0`n")
+Assert-Equal 'version: empty rejected' $false (Test-AdGuardVersionFormat '')
+
+# --- Test-PointsToLoopback ---
+Assert-Equal 'loopback: 127.0.0.1'      $true  (Test-PointsToLoopback '127.0.0.1')
+Assert-Equal 'loopback: v6 in list'     $true  (Test-PointsToLoopback '::1,fe80::1')
+Assert-Equal 'loopback: space separated' $true (Test-PointsToLoopback '10.0.0.1 127.0.0.1')
+Assert-Equal 'loopback: other servers'  $false (Test-PointsToLoopback '10.0.0.1,8.8.8.8')
+Assert-Equal 'loopback: 127.0.0.10 is not ours' $false (Test-PointsToLoopback '127.0.0.10')
+Assert-Equal 'loopback: empty'          $false (Test-PointsToLoopback '')
+
 # --- script shape ---
 $parseErrors = $null; $parseTokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot/../block-games.ps1").Path, [ref]$parseTokens, [ref]$parseErrors)

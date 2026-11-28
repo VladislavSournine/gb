@@ -246,6 +246,19 @@ function Test-KillablePortOwner {
     return $true
 }
 
+function Test-AdGuardVersionFormat {
+    <# True for a release tag like v1.2.3 (nothing else is ever put into a download URL). #>
+    param([string] $Version)
+    return ($Version -cmatch '^v\d{1,3}\.\d{1,3}\.\d{1,3}\z')
+}
+
+function Test-PointsToLoopback {
+    <# True when a registry NameServer value (comma or space separated) contains 127.0.0.1 or ::1. #>
+    param([string] $NameServer)
+    $tokens = @($NameServer -split '[\s,]+' | Where-Object { $_ })
+    return [bool]($tokens | Where-Object { $_ -eq '127.0.0.1' -or $_ -eq '::1' })
+}
+
 function Test-FileSha256 {
     <# True when the file's SHA256 equals $Expected (case-insensitive). #>
     param([string] $Path, [string] $Expected)
@@ -567,24 +580,72 @@ function Save-AdapterDns {
     }
 }
 
-function Restore-AdapterDns {
-    <# Puts back what Save-AdapterDns saved. Target adapters without a saved value get DHCP DNS. Also covers adapters
-       that are down now but have a saved value. #>
-    param($Targets)
-    $targetGuids = @($Targets | ForEach-Object { $_.InterfaceGuid })
-    foreach ($a in @(Get-NetAdapter)) {
-        $key = "$StateKey\SavedDns\$($a.InterfaceGuid)"
-        $saved = Test-Path $key
-        if (-not $saved -and $targetGuids -notcontains $a.InterfaceGuid) { continue }
-        $v4 = 'dhcp'; $v6 = 'dhcp'
-        if ($saved) {
-            $p = Get-ItemProperty -Path $key
-            $v4 = [string]$p.V4; $v6 = [string]$p.V6
+function Test-AdaptersSwitched {
+    <# True when any of the saved adapters currently has 127.0.0.1 / ::1 as its DNS server. #>
+    param([string[]] $SavedGuids)
+    foreach ($g in $SavedGuids) {
+        foreach ($stack in 'Tcpip', 'Tcpip6') {
+            if (Test-PointsToLoopback (Get-AdapterRegValue $g $stack 'NameServer')) { return $true }
         }
-        $servers = @(ConvertFrom-SavedDns $v4) + @(ConvertFrom-SavedDns $v6)
-        Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses
-        if ($servers.Count -gt 0) { Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses $servers }
     }
+    return $false
+}
+
+function Get-SavedDnsGuids {
+    <# Adapter GUIDs that have a saved DNS value in the state key. #>
+    if (-not (Test-Path "$StateKey\SavedDns")) { return ,[string[]]@() }
+    return ,[string[]]@(Get-ChildItem "$StateKey\SavedDns" | ForEach-Object { $_.PSChildName })
+}
+
+function Restore-AdapterDns {
+    <# Puts back what Save-AdapterDns saved, for EVERY saved adapter, also ones that are absent or disabled now: the
+       registry is written directly, and live too when the adapter is up. Up adapters without a saved value are reset
+       to DHCP only if they point to us. -KeepSaved keeps the saved values (emergency: we switch back later); without
+       it each saved key is deleted after its registry write succeeded. Returns $true when every saved adapter was
+       restored. #>
+    param([switch] $KeepSaved)
+    $allOk = $true
+    $up = @{}
+    foreach ($a in @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')) { $up[[string]$a.InterfaceGuid] = $a }
+    $savedGuids = Get-SavedDnsGuids
+    foreach ($guid in $savedGuids) {
+        $key = "$StateKey\SavedDns\$guid"
+        try {
+            $p = Get-ItemProperty -Path $key -ErrorAction Stop
+            $v4 = [string]$p.V4; $v6 = [string]$p.V6
+            $s4 = @(ConvertFrom-SavedDns $v4); $s6 = @(ConvertFrom-SavedDns $v6)
+            foreach ($pair in @(@('Tcpip', $s4), @('Tcpip6', $s6))) {
+                $ifKey = "$AdapterRegBase\$($pair[0])\Parameters\Interfaces\$guid"
+                if (Test-Path $ifKey) { New-ItemProperty -Path $ifKey -Name NameServer -Value (@($pair[1]) -join ',') -PropertyType String -Force -ErrorAction Stop | Out-Null }
+            }
+            if ($up.ContainsKey($guid)) {
+                try {
+                    $idx = $up[$guid].ifIndex
+                    if ($v4.Trim() -eq 'dhcp' -and $v6.Trim() -eq 'dhcp') { Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses -ErrorAction Stop }
+                    else { Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @($s4 + $s6) -ErrorAction Stop }
+                } catch { Write-Warning "DNS of adapter $guid restored in the registry, not applied live: $($_.Exception.Message)" }
+            }
+            if (-not $KeepSaved) { Remove-Item -Path $key -Recurse -Force -ErrorAction Stop }
+        } catch {
+            $allOk = $false
+            Write-Warning "DNS of adapter $guid not restored: $($_.Exception.Message)"
+        }
+    }
+    foreach ($guid in @($up.Keys)) {
+        if ($savedGuids -contains $guid) { continue }
+        if (Test-AdaptersSwitched @($guid)) {
+            try { Set-DnsClientServerAddress -InterfaceIndex $up[$guid].ifIndex -ResetServerAddresses -ErrorAction Stop }
+            catch { $allOk = $false; Write-Warning "DNS of adapter $guid not reset: $($_.Exception.Message)" }
+        }
+    }
+    return $allOk
+}
+
+function Enter-DnsEmergency {
+    <# AdGuard is not usable: give the adapters their old DNS back (unfiltered beats no internet) and tell the
+       watchdog to switch back once AdGuard is healthy. #>
+    [void](Restore-AdapterDns -KeepSaved)
+    Set-StateValue 'Emergency' '1'
 }
 
 function Set-AdapterDnsToAdGuard {
@@ -594,14 +655,57 @@ function Set-AdapterDnsToAdGuard {
     }
 }
 
+function Get-AdGuardServicePid {
+    <# Process id of the running AdGuardHome service, 0 when none. #>
+    try {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='AdGuardHome'" -ErrorAction Stop
+        if ($svc -and $svc.ProcessId) { return [int]$svc.ProcessId }
+    } catch { }
+    return 0
+}
+
+function Get-Port53Owners {
+    <# UDP endpoints on port 53 bound to 127.0.0.1 or ::1: objects with LocalAddress and OwningProcess. #>
+    try {
+        return @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction Stop |
+            Where-Object { $_.LocalAddress -eq '127.0.0.1' -or $_.LocalAddress -eq '::1' } |
+            ForEach-Object { [pscustomobject]@{ LocalAddress = $_.LocalAddress; OwningProcess = [int]$_.OwningProcess } })
+    } catch { return @() }
+}
+
+function Stop-PortSquatters {
+    <# Kills user processes that hold port 53 on loopback (see Test-KillablePortOwner). Returns how many were killed. #>
+    $killed = 0
+    $svcPid = Get-AdGuardServicePid
+    foreach ($procId in @(Get-Port53Owners | ForEach-Object { $_.OwningProcess } | Select-Object -Unique)) {
+        try {
+            $wp = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction Stop
+            if (-not $wp) { continue }
+            $sid = [string](Invoke-CimMethod -InputObject $wp -MethodName GetOwnerSid -ErrorAction Stop).Sid
+            if (Test-KillablePortOwner -ProcessId $procId -ServicePid $svcPid -OwnerSid $sid) {
+                Stop-Process -Id $procId -Force -ErrorAction Stop
+                $killed++
+                Write-Warning "Stopped process $($wp.Name) (pid $procId, $($wp.ExecutablePath)) that was holding DNS port 53."
+            }
+        } catch { Write-Warning "Could not check or stop pid ${procId}: $($_.Exception.Message)" }
+    }
+    return $killed
+}
+
 function Wait-AdGuardHealthy {
-    <# True once gb-health.invalid resolves to 0.0.0.0 through 127.0.0.1 (AdGuard is up and filtering), within $TimeoutSec. #>
+    <# True once gb-health.invalid resolves to 0.0.0.0 through 127.0.0.1 AND the AdGuardHome service is running AND
+       every loopback port-53 UDP endpoint belongs to that service (a student resolver cannot fake health), within
+       $TimeoutSec. #>
     param([int] $TimeoutSec = 30)
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ($true) {
         try {
             $r = @(Resolve-DnsName gb-health.invalid -Server 127.0.0.1 -DnsOnly -QuickTimeout -Type A -ErrorAction Stop)
-            if ($r | Where-Object { $_.IPAddress -eq '0.0.0.0' }) { return $true }
+            if ($r | Where-Object { $_.IPAddress -eq '0.0.0.0' }) {
+                $svcPid = Get-AdGuardServicePid
+                $owners = @(Get-Port53Owners)
+                if ($svcPid -gt 0 -and $owners.Count -gt 0 -and -not ($owners | Where-Object { $_.OwningProcess -ne $svcPid })) { return $true }
+            }
         } catch { }
         if ((Get-Date) -ge $deadline) { return $false }
         Start-Sleep -Seconds 1
@@ -679,15 +783,26 @@ function Update-AdGuard {
 
     if ($changed) {
         if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service AdGuardHome -ErrorAction Stop }
-        if ($newExe) { Copy-Item -LiteralPath $newExe -Destination $exePath -Force }
+        if ($newExe) {
+            for ($i = 1; ; $i++) {   # the old exe stays locked for a moment after the service stopped
+                try { Copy-Item -LiteralPath $newExe -Destination $exePath -Force -ErrorAction Stop; break }
+                catch [System.IO.IOException] {
+                    if ($i -ge 10) { throw "AdGuardHome.exe could not be replaced: $($_.Exception.Message)" }
+                    Start-Sleep -Seconds 1
+                }
+            }
+        }
         Write-AdGuardFile $rulesPath $RulesText
         Write-AdGuardFile $yamlPath $YamlText      # before the first install, so the setup wizard never starts
         if (-not $svc) { Install-AdGuardService }
         Write-Host "AdGuard Home $Version configured."
     }
     $svc = Get-Service AdGuardHome -ErrorAction Stop
-    if ($svc.Status -ne 'Running') { Start-Service AdGuardHome -ErrorAction Stop }
-    if (-not (Wait-AdGuardHealthy)) { throw 'AdGuard not answering, DNS not switched' }
+    if ($svc.Status -ne 'Running') { [void](Stop-PortSquatters); Start-Service AdGuardHome -ErrorAction Stop }
+    if (-not (Wait-AdGuardHealthy)) {
+        [void](Stop-PortSquatters)
+        if (-not (Wait-AdGuardHealthy)) { throw 'AdGuard not answering, DNS not switched' }
+    }
     if ($changed) {
         Set-StateValue 'RulesHash' $rulesHash; Set-StateValue 'ConfigHash' $yamlHash; Set-StateValue 'AdGuardVersion' $Version
     }
@@ -727,15 +842,27 @@ function Invoke-GameBlock {
     if ($Remove) {
         Uninstall-WatchdogTask
         Uninstall-GameBlockTask
-        if (Test-Path $StateKey) { Restore-AdapterDns (Get-AdapterDnsTargets) }
+        if (Test-Path $StateKey) { [void](Restore-AdapterDns) }
         Uninstall-AdGuardService
         if (Test-Path -LiteralPath $AdGuardDir) { Remove-Item -LiteralPath $AdGuardDir -Recurse -Force }
-        Remove-Item -Path $StateKey -Recurse -Force -ErrorAction SilentlyContinue
+        if (@(Get-SavedDnsGuids).Count -eq 0) { Remove-Item -Path $StateKey -Recurse -Force -ErrorAction SilentlyContinue }
+        else { Write-Warning 'Some adapters could not be restored; their saved DNS is kept in the state key.' }
         [void](Remove-OldHostsBlock); [void](Remove-TldBlock)
         if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy -Restore }
         ipconfig /flushdns | Out-Null
         Write-Host 'Game block removed, DNS settings restored.' -ForegroundColor Green
         return
+    }
+
+    if ($RequestedAdGuardVersion -and -not (Test-AdGuardVersionFormat $RequestedAdGuardVersion)) {
+        throw "-AdGuardVersion '$RequestedAdGuardVersion' is not a release tag like v1.2.3."
+    }
+
+    # 0. a dead AdGuard from an earlier run must not cut off the internet we need for the downloads
+    $savedAtStart = Get-SavedDnsGuids
+    if ($savedAtStart.Count -gt 0 -and (Test-AdaptersSwitched $savedAtStart) -and -not (Wait-AdGuardHealthy -TimeoutSec 5)) {
+        Write-Warning 'AdGuard is not answering: DNS restored to previous servers (unfiltered) until it recovers.'
+        Enter-DnsEmergency
     }
 
     # 1. lists -> rules; any failure here changes nothing
@@ -773,6 +900,7 @@ function Invoke-GameBlock {
 
     # 3. install / update AdGuard (files only when changed)
     $version = $AdGuardVersion; if ($RequestedAdGuardVersion) { $version = $RequestedAdGuardVersion }
+    try {
     Initialize-SecureDir $AdGuardDir
     $yaml = (New-AdGuardYaml -Upstream $upstream -User $AdGuardUser -PasswordHash $AdGuardPasswordHash -RulesPath "$AdGuardDir\gb-rules.txt") + "`n"
     Update-AdGuard -Version $version -RulesText (($rules -join "`n") + "`n") -YamlText $yaml
@@ -781,6 +909,15 @@ function Invoke-GameBlock {
     # 4. switch the adapters, remove the old block (one flush)
     Save-AdapterDns $targets
     Set-AdapterDnsToAdGuard $targets
+    Set-StateValue 'Emergency' '0'; Set-StateValue 'UpstreamFails' '0'
+    } catch {
+        $msg = $_.Exception.Message
+        if ((Get-SavedDnsGuids).Count -gt 0) {
+            Enter-DnsEmergency
+            Write-Warning "AdGuard failed: $msg. DNS restored to previous servers (unfiltered) until it recovers."
+        }
+        throw
+    }
     $flush = $false
     if (Remove-OldHostsBlock) { $flush = $true }
     if (Remove-TldBlock)      { $flush = $true }
