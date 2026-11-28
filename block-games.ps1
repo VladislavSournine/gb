@@ -891,6 +891,13 @@ function Write-WatchdogLog {
     <# One timestamped line in watchdog.log; the file moves to watchdog.log.1 when it is over 1 MB. #>
     param([string] $Message)
     $log = "$LogDir\watchdog.log"
+    # never write through a link (SYSTEM would write wherever it points): delete the link itself, not its target
+    foreach ($p in @($log, "$log.1")) {
+        $attr = $null; try { $attr = [IO.File]::GetAttributes($p) } catch { }
+        if ($null -ne $attr -and ($attr -band [IO.FileAttributes]::ReparsePoint)) {
+            if ($attr -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($p) } else { [IO.File]::Delete($p) }
+        }
+    }
     if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 1MB) { Move-Item -LiteralPath $log -Destination "$log.1" -Force }
     Add-Content -LiteralPath $log -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Message" -Encoding UTF8
 }
