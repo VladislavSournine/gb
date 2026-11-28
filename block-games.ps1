@@ -194,6 +194,116 @@ function Test-TldBlockActive {
     return $true
 }
 
+# --- AdGuard Home ---
+
+function ConvertTo-AdGuardRules {
+    <# List lines + allow list + zones ('.ru') -> AdGuard rules: sorted unique "||d^" blocks (no www. added, allowed domains
+       skipped), then "||zone^" in the given order, then sorted "@@||d^" for the allowed domains, then the health probe.
+       No pipelines on purpose: Windows PowerShell 5.1 is slow with them on ~80k items. #>
+    param([string[]] $Lines, [string[]] $Allow = @(), [string[]] $Zones = @())
+    $allowSet = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($a in $Allow) { $c = ConvertTo-CleanDomain $a; if ($c) { [void]$allowSet.Add($c) } }
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($line in $Lines) {
+        if ($null -eq $line) { continue }
+        if ($CleanDomainRegex.IsMatch($line) -and -not $IpRegex.IsMatch($line)) { $d = $line }
+        else { $d = ConvertTo-CleanDomain $line; if (-not $d) { continue } }
+        if ($allowSet.Count -and (Test-Allowed $d $allowSet)) { continue }
+        [void]$set.Add($d)
+    }
+    $blocks = [string[]]::new($set.Count)
+    $set.CopyTo($blocks)
+    [Array]::Sort($blocks, [StringComparer]::Ordinal)
+    $allows = [string[]]::new($allowSet.Count)
+    $allowSet.CopyTo($allows)
+    [Array]::Sort($allows, [StringComparer]::Ordinal)
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($b in $blocks) { $out.Add("||$b^") }
+    $zoneSeen = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($z in $Zones) {
+        if ($null -eq $z) { continue }
+        $t = $z.Trim().ToLowerInvariant().TrimStart('.')
+        if ($t -eq '' -or $ProtectedTlds -contains $t) { continue }
+        if ($zoneSeen.Add($t)) { $out.Add("||$t^") }
+    }
+    foreach ($a in $allows) { $out.Add("@@||$a^") }
+    $out.Add('||gb-health.invalid^')
+    return ,$out.ToArray()
+}
+
+function Test-SameText {
+    <# True when the file exists and its lines equal $Lines (ordinal). #>
+    param([string] $Path, [string[]] $Lines)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $have = [string[]]@(Get-Content -LiteralPath $Path)
+    $want = [string[]]@($Lines)
+    if ($have.Length -ne $want.Length) { return $false }
+    for ($i = 0; $i -lt $have.Length; $i++) { if (-not [string]::Equals($have[$i], $want[$i], [StringComparison]::Ordinal)) { return $false } }
+    return $true
+}
+
+function ConvertFrom-DhcpNameServer {
+    <# Registry NameServer / DhcpNameServer values -> unique IPv4 addresses in order. Splits on spaces and commas;
+       loopback (127.*), IPv6 and junk are dropped. $null gives an empty array. #>
+    param([string[]] $Values)
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($v in $Values) {
+        if ($null -eq $v) { continue }
+        foreach ($tok in ($v -split '[\s,]+')) {
+            if ($tok -eq '') { continue }
+            $ip = $null
+            if (-not [Net.IPAddress]::TryParse($tok, [ref]$ip)) { continue }
+            if ($ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { continue }
+            $s = $ip.ToString()
+            if ($s.StartsWith('127.')) { continue }
+            if ($seen.Add($s)) { $out.Add($s) }
+        }
+    }
+    return ,$out.ToArray()
+}
+
+function Get-WatchdogAction {
+    <# Decides what the watchdog does from one health probe: None, Restore, RefreshUpstream, Restart or Emergency.
+       Health false returns Restart even when Direct is false (restarting is harmless); the caller re-checks after
+       the restart and calls this again with the new probe results. #>
+    param([bool] $Health, [bool] $ViaAdGuard, [bool] $Direct, [int] $UpstreamFails, [bool] $Emergency)
+    if (-not $Health) { return 'Restart' }
+    if ($ViaAdGuard) { if ($Emergency) { return 'Restore' } else { return 'None' } }
+    if (-not $Direct) { return 'None' }
+    if ($UpstreamFails -lt 2) { return 'RefreshUpstream' }
+    return 'Emergency'
+}
+
+function Test-KillablePortOwner {
+    <# False for AdGuardHome itself and for system accounts (SYSTEM, LocalService, NetworkService): never kill those
+       to free port 53. True for any other (user) process. #>
+    param([string] $ProcessName, [string] $OwnerSid)
+    if ($ProcessName -ieq 'AdGuardHome') { return $false }
+    if ($OwnerSid -in @('S-1-5-18', 'S-1-5-19', 'S-1-5-20')) { return $false }
+    return $true
+}
+
+function Test-FileSha256 {
+    <# True when the file's SHA256 equals $Expected (case-insensitive). #>
+    param([string] $Path, [string] $Expected)
+    return [string]::Equals((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash, $Expected.Trim(), [StringComparison]::OrdinalIgnoreCase)
+}
+
+function ConvertTo-SavedDns {
+    <# Adapter DNS servers -> text for the state file: 'dhcp' for none, else comma-joined. #>
+    param([string[]] $Servers)
+    if (-not $Servers -or $Servers.Count -eq 0) { return 'dhcp' }
+    return ($Servers -join ',')
+}
+
+function ConvertFrom-SavedDns {
+    <# Inverse of ConvertTo-SavedDns: empty array for 'dhcp' or an empty value. #>
+    param([string] $Value)
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value.Trim() -eq 'dhcp') { return ,([string[]]@()) }
+    return ,([string[]]$Value.Trim().Split(','))
+}
+
 function Get-BlockSectionEntries {
     <# Returns the "0.0.0.0 ..." lines currently inside the managed section. #>
     param([string[]] $HostsLines)
