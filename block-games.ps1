@@ -49,7 +49,7 @@
 
 .PARAMETER AdGuardVersion
     Install this AdGuard Home release (e.g. v1.0.1) instead of the pinned one; its SHA256 is taken from the
-    release's checksums.txt. For trying a new version on one PC: the next task run goes back to the pinned one.
+    release's checksums.txt. For trying a new version on one PC: the next GameBlock task run goes back to the pinned one (so do not combine it with -NoAutoUpdate).
 
 .PARAMETER Watchdog
     Used by the scheduled task "GameBlockWatchdog": one local pass, never downloads anything. Keeps DNS working:
@@ -125,7 +125,7 @@ function ConvertTo-CleanDomain {
     $d = $d -replace '^[a-z]+://', ''           # scheme
     $d = $d -replace '[/:?].*$', ''             # path / port / query
     $d = $d.TrimEnd('.')
-    if ($IpRegex.IsMatch($d)) { return $null }  # raw IPs can't be blocked via hosts
+    if ($IpRegex.IsMatch($d)) { return $null }  # raw IPs can't be blocked by a DNS filter
     if (-not $CleanDomainRegex.IsMatch($d)) { return $null }
     return $d
 }
@@ -142,7 +142,7 @@ function Test-Allowed {
 }
 
 function ConvertTo-TldNamespaces {
-    <# Raw block-tld.txt lines -> sorted unique NRPT namespaces ('.tv'). Comments, junk and protected zones are skipped. #>
+    <# Raw block-tld.txt lines -> sorted unique zones ('.tv') for ConvertTo-AdGuardRules. Comments, junk and protected zones are skipped. #>
     param([string[]] $Lines)
     $set = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($line in $Lines) {
@@ -193,17 +193,6 @@ function ConvertTo-AdGuardRules {
     foreach ($a in $allows) { $out.Add("@@||$a^") }
     $out.Add('||gb-health.invalid^')
     return ,$out.ToArray()
-}
-
-function Test-SameText {
-    <# True when the file exists and its lines equal $Lines (ordinal). #>
-    param([string] $Path, [string[]] $Lines)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    $have = [string[]]@(Get-Content -LiteralPath $Path)
-    $want = [string[]]@($Lines)
-    if ($have.Length -ne $want.Length) { return $false }
-    for ($i = 0; $i -lt $have.Length; $i++) { if (-not [string]::Equals($have[$i], $want[$i], [StringComparison]::Ordinal)) { return $false } }
-    return $true
 }
 
 function ConvertFrom-DhcpNameServer {
@@ -329,13 +318,6 @@ function ConvertFrom-SavedDns {
     return ,([string[]]$Value.Trim().Split(','))
 }
 
-function Test-SameEntries {
-    param([string[]] $A, [string[]] $B)
-    if ($A.Length -ne $B.Length) { return $false }
-    for ($i = 0; $i -lt $A.Length; $i++) { if ($A[$i] -cne $B[$i]) { return $false } }
-    return $true
-}
-
 function Remove-BlockSection {
     <# Returns hosts content without the managed section (everything else is kept as-is). #>
     param([string[]] $HostsLines)
@@ -400,7 +382,7 @@ function Uninstall-WatchdogTask {
 }
 
 function Set-BrowserDohPolicy {
-    <# Disables (or with -Restore, un-sets) DNS-over-HTTPS so browsers respect the hosts file. #>
+    <# Disables (or with -Restore, un-sets) DNS-over-HTTPS so browsers use the AdGuard filter. #>
     param([switch] $Restore)
     $policies = @(
         @{ Path = 'HKLM:\SOFTWARE\Policies\Google\Chrome';             Name = 'DnsOverHttpsMode'; Value = 'off'; Type = 'String' },
@@ -736,15 +718,14 @@ function Wait-AdGuardHealthy {
 }
 
 function Repair-AdGuard {
-    <# Last try before giving up on AdGuard: a student process on port 53 must not be able to push the PC into
-       unfiltered emergency mode, so kill such squatters and restart the service first. True when AdGuard is healthy. #>
-    param([int] $TimeoutSec = 5)
+    <# Last try before giving up on AdGuard (used by gb sites and the watchdog). It may still be loading its rules,
+       so wait first; then kill port-53 squatters (a student must not be able to push the PC into unfiltered
+       emergency mode) and restart the service, running or hung. True when AdGuard is healthy. #>
+    param([int] $TimeoutSec = 30)
     if (Wait-AdGuardHealthy -TimeoutSec $TimeoutSec) { return $true }
-    if ((Stop-PortSquatters) -gt 0 -or -not (Get-AdGuardServicePid)) {
-        try { Restart-Service AdGuardHome -Force -ErrorAction Stop } catch { Write-Warning "AdGuardHome restart failed: $($_.Exception.Message)" }
-        return (Wait-AdGuardHealthy -TimeoutSec 30)
-    }
-    return $false
+    [void](Stop-PortSquatters)
+    try { Restart-Service AdGuardHome -Force -ErrorAction Stop } catch { Write-Warning "AdGuardHome restart failed: $($_.Exception.Message)" }
+    return (Wait-AdGuardHealthy -TimeoutSec 30)
 }
 
 function Get-AdGuardRelease {
@@ -958,13 +939,7 @@ function Invoke-Watchdog {
         }
         'Restart' {
             Write-WatchdogLog 'AdGuard is not healthy: repairing'
-            # it may still be loading its rules: wait, then kill squatters and restart it before giving up on it
-            $health = [bool](Wait-AdGuardHealthy -TimeoutSec 30)
-            if (-not $health) {
-                [void](Stop-PortSquatters)
-                try { Restart-Service AdGuardHome -Force -ErrorAction Stop } catch { Write-WatchdogLog "restart failed: $($_.Exception.Message)" }
-                $health = [bool](Wait-AdGuardHealthy -TimeoutSec 30)
-            }
+            $health = [bool](Repair-AdGuard -TimeoutSec 30)
             if (-not $health -and $direct -and -not $emergency) {
                 Enter-DnsEmergency; $emergency = $true
                 Write-WatchdogLog 'emergency: DNS restored to previous servers (unfiltered)'
@@ -1022,7 +997,11 @@ function Invoke-GameBlock {
         Uninstall-GameBlockTask
         if (Test-Path $StateKey) { [void](Restore-AdapterDns) }
         Uninstall-AdGuardService
-        if (Test-Path -LiteralPath $AdGuardDir) { Remove-Item -LiteralPath $AdGuardDir -Recurse -Force }
+        # the exe stays locked for a moment after the service stopped
+        for ($i = 1; (Test-Path -LiteralPath $AdGuardDir) -and $i -le 10; $i++) {
+            try { Remove-Item -LiteralPath $AdGuardDir -Recurse -Force -ErrorAction Stop }
+            catch { if ($i -eq 10) { Write-Warning "$AdGuardDir not removed: $($_.Exception.Message)" } else { Start-Sleep -Seconds 1 } }
+        }
         if ((Get-SavedDnsGuids).Count -eq 0) { Remove-Item -Path $StateKey -Recurse -Force -ErrorAction SilentlyContinue }
         else { Write-Warning 'Some adapters could not be restored; their saved DNS is kept in the state key.' }
         [void](Remove-OldHostsBlock); [void](Remove-TldBlock)

@@ -46,7 +46,7 @@ Assert-Equal 'custom: all lines valid'     0 (@(Get-Content "$PSScriptRoot/../cu
 Assert-Equal 'allow: domain + subdomains skipped' @('||notyoutube.com^','@@||youtube.com^','||gb-health.invalid^') `
     (ConvertTo-AdGuardRules -Lines @('youtube.com','m.youtube.com','notyoutube.com') -Allow @('youtube.com') -Zones @())
 
-# --- zones (NRPT): cleaned, sorted, protected zones never blocked
+# --- zones (block-tld.txt): cleaned, sorted, protected zones never blocked
 Assert-Equal 'zones: cleaned + sorted + dedup' @('.ru', '.to', '.tv') `
     (ConvertTo-TldNamespaces @('tv', '.TO', ' ru # comment', 'tv', '# c', ''))
 Assert-Equal 'zones: punycode kept'      @('.xn--p1ai') (ConvertTo-TldNamespaces @('xn--p1ai'))
@@ -55,7 +55,7 @@ Assert-Equal 'zones: protected skipped'  @('.tv') (ConvertTo-TldNamespaces @('co
 Assert-Equal 'zones: repo lines valid'   0 (@(Get-Content "$PSScriptRoot/../block-tld.txt" |
     Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('#') -and (ConvertTo-TldNamespaces @($_)).Length -ne 1 }).Count)
 
-# --- ConvertTo-AdGuardRules / Test-SameText ---
+# --- ConvertTo-AdGuardRules ---
 Assert-Equal 'rules: contract example' @('||friv.com^','||ru^','@@||youtube.com^','||gb-health.invalid^') `
   (ConvertTo-AdGuardRules -Lines @('friv.com','FRIV.com','m.youtube.com') -Allow @('youtube.com') -Zones @('.ru'))
 Assert-Equal 'rules: urls cleaned, no www added' @('||friv.com^','||gb-health.invalid^') (ConvertTo-AdGuardRules -Lines @('https://FRIV.com/x','# c','1.2.3.4') -Allow @() -Zones @())
@@ -63,11 +63,6 @@ Assert-Equal 'rules: same input same text' (ConvertTo-AdGuardRules -Lines @('b.c
 Assert-Equal 'rules: custom-block all valid' $true ((ConvertTo-AdGuardRules -Lines (Get-Content "$PSScriptRoot/../custom-block.txt") -Allow @() -Zones @()) -contains '||tiktok.com^')
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "gb-test-$PID"; New-Item -ItemType Directory $tmp -Force | Out-Null
 try {
-    Assert-Equal 'sametext: missing file' $false (Test-SameText -Path "$tmp/none.txt" -Lines @('a'))
-    [IO.File]::WriteAllLines("$tmp/same.txt", [string[]]@('a', 'b'))
-    Assert-Equal 'sametext: equal file'     $true  (Test-SameText -Path "$tmp/same.txt" -Lines @('a', 'b'))
-    Assert-Equal 'sametext: different file' $false (Test-SameText -Path "$tmp/same.txt" -Lines @('a', 'c'))
-
     # --- Test-FileSha256 ---
     [IO.File]::WriteAllText("$tmp/abc.bin", 'abc')
     $abcSha = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
