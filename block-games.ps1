@@ -665,12 +665,16 @@ function Get-AdGuardServicePid {
 }
 
 function Get-Port53Owners {
-    <# UDP endpoints on port 53 bound to 127.0.0.1 or ::1: objects with LocalAddress and OwningProcess. #>
-    try {
-        return @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction Stop |
-            Where-Object { $_.LocalAddress -eq '127.0.0.1' -or $_.LocalAddress -eq '::1' } |
-            ForEach-Object { [pscustomobject]@{ LocalAddress = $_.LocalAddress; OwningProcess = [int]$_.OwningProcess } })
-    } catch { return @() }
+    <# UDP endpoints and listening TCP sockets on port 53 that can answer 127.0.0.1 / ::1: bound to loopback or to the
+       wildcard (0.0.0.0 / ::). Objects with LocalAddress, OwningProcess and Loopback ($true for 127.0.0.1 / ::1).
+       A student can squat on any of these, so all of them are checked. #>
+    $addrs = @('127.0.0.1', '::1', '0.0.0.0', '::')
+    $out = @()
+    try { $out += @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction Stop) } catch { }
+    try { $out += @(Get-NetTCPConnection -LocalPort 53 -State Listen -ErrorAction Stop) } catch { }
+    return @($out | Where-Object { $addrs -contains $_.LocalAddress } | ForEach-Object {
+        [pscustomobject]@{ LocalAddress = $_.LocalAddress; OwningProcess = [int]$_.OwningProcess
+                           Loopback = ($_.LocalAddress -eq '127.0.0.1' -or $_.LocalAddress -eq '::1') } })
 }
 
 function Stop-PortSquatters {
@@ -703,13 +707,25 @@ function Wait-AdGuardHealthy {
             $r = @(Resolve-DnsName gb-health.invalid -Server 127.0.0.1 -DnsOnly -QuickTimeout -Type A -ErrorAction Stop)
             if ($r | Where-Object { $_.IPAddress -eq '0.0.0.0' }) {
                 $svcPid = Get-AdGuardServicePid
-                $owners = @(Get-Port53Owners)
+                $owners = @(Get-Port53Owners | Where-Object { $_.Loopback })
                 if ($svcPid -gt 0 -and $owners.Count -gt 0 -and -not ($owners | Where-Object { $_.OwningProcess -ne $svcPid })) { return $true }
             }
         } catch { }
         if ((Get-Date) -ge $deadline) { return $false }
         Start-Sleep -Seconds 1
     }
+}
+
+function Repair-AdGuard {
+    <# Last try before giving up on AdGuard: a student process on port 53 must not be able to push the PC into
+       unfiltered emergency mode, so kill such squatters and restart the service first. True when AdGuard is healthy. #>
+    param([int] $TimeoutSec = 5)
+    if (Wait-AdGuardHealthy -TimeoutSec $TimeoutSec) { return $true }
+    if ((Stop-PortSquatters) -gt 0 -or -not (Get-AdGuardServicePid)) {
+        try { Restart-Service AdGuardHome -Force -ErrorAction Stop } catch { Write-Warning "AdGuardHome restart failed: $($_.Exception.Message)" }
+        return (Wait-AdGuardHealthy -TimeoutSec 30)
+    }
+    return $false
 }
 
 function Get-AdGuardRelease {
@@ -845,7 +861,7 @@ function Invoke-GameBlock {
         if (Test-Path $StateKey) { [void](Restore-AdapterDns) }
         Uninstall-AdGuardService
         if (Test-Path -LiteralPath $AdGuardDir) { Remove-Item -LiteralPath $AdGuardDir -Recurse -Force }
-        if (@(Get-SavedDnsGuids).Count -eq 0) { Remove-Item -Path $StateKey -Recurse -Force -ErrorAction SilentlyContinue }
+        if ((Get-SavedDnsGuids).Count -eq 0) { Remove-Item -Path $StateKey -Recurse -Force -ErrorAction SilentlyContinue }
         else { Write-Warning 'Some adapters could not be restored; their saved DNS is kept in the state key.' }
         [void](Remove-OldHostsBlock); [void](Remove-TldBlock)
         if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy -Restore }
@@ -858,9 +874,11 @@ function Invoke-GameBlock {
         throw "-AdGuardVersion '$RequestedAdGuardVersion' is not a release tag like v1.2.3."
     }
 
-    # 0. a dead AdGuard from an earlier run must not cut off the internet we need for the downloads
+    # 0. a dead AdGuard from an earlier run must not cut off the internet we need for the downloads.
+    #    Only helps when this script is already running (local copy, see Get-TaskCommand); between runs the
+    #    watchdog task (offline, local copy) is what recovers a PC whose AdGuard died.
     $savedAtStart = Get-SavedDnsGuids
-    if ($savedAtStart.Count -gt 0 -and (Test-AdaptersSwitched $savedAtStart) -and -not (Wait-AdGuardHealthy -TimeoutSec 5)) {
+    if ($savedAtStart.Count -gt 0 -and (Test-AdaptersSwitched $savedAtStart) -and -not (Repair-AdGuard -TimeoutSec 5)) {
         Write-Warning 'AdGuard is not answering: DNS restored to previous servers (unfiltered) until it recovers.'
         Enter-DnsEmergency
     }
@@ -912,9 +930,9 @@ function Invoke-GameBlock {
     Set-StateValue 'Emergency' '0'; Set-StateValue 'UpstreamFails' '0'
     } catch {
         $msg = $_.Exception.Message
-        if ((Get-SavedDnsGuids).Count -gt 0) {
-            Enter-DnsEmergency
+        if ((Get-SavedDnsGuids).Count -gt 0 -and -not (Repair-AdGuard -TimeoutSec 5)) {
             Write-Warning "AdGuard failed: $msg. DNS restored to previous servers (unfiltered) until it recovers."
+            Enter-DnsEmergency
         }
         throw
     }
