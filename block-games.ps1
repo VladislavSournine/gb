@@ -876,9 +876,9 @@ function Install-Watchdog {
 
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (Get-WatchdogTaskCommand $path)
     $boot = New-ScheduledTaskTrigger -AtStartup
-    # 5.1 needs RepetitionDuration together with RepetitionInterval; MaxValue means "forever" on Windows 10+, older Windows gets 10 years
-    try { $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration ([TimeSpan]::MaxValue) }
-    catch { $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650) }
+    $boot.Delay = 'PT1M'   # let the AdGuard service load its rules before the first check
+    # 5.1 needs RepetitionDuration with RepetitionInterval; [TimeSpan]::MaxValue is rejected by Register-ScheduledTask
+    $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
                 -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
@@ -890,6 +890,7 @@ function Install-Watchdog {
 function Write-WatchdogLog {
     <# One timestamped line in watchdog.log; the file moves to watchdog.log.1 when it is over 1 MB. #>
     param([string] $Message)
+    if ($script:WatchdogLogOk -eq $false) { return }   # the log folder could not be secured
     $log = "$LogDir\watchdog.log"
     # never write through a link (SYSTEM would write wherever it points): delete the link itself, not its target
     foreach ($p in @($log, "$log.1")) {
@@ -944,6 +945,7 @@ function Invoke-Watchdog {
     switch ($action) {
         'None' { if ($via) { Set-StateValue 'UpstreamFails' '0' } }
         'Restore' {
+            Save-AdapterDns $targets   # adapters plugged in during the emergency keep their own DNS for later restores
             Set-AdapterDnsToAdGuard $targets
             Set-StateValue 'Emergency' '0'; Set-StateValue 'UpstreamFails' '0'
             $emergency = $false
@@ -956,7 +958,13 @@ function Invoke-Watchdog {
         }
         'Restart' {
             Write-WatchdogLog 'AdGuard is not healthy: repairing'
-            $health = [bool](Repair-AdGuard -TimeoutSec 3)
+            # it may still be loading its rules: wait, then kill squatters and restart it before giving up on it
+            $health = [bool](Wait-AdGuardHealthy -TimeoutSec 30)
+            if (-not $health) {
+                [void](Stop-PortSquatters)
+                try { Restart-Service AdGuardHome -Force -ErrorAction Stop } catch { Write-WatchdogLog "restart failed: $($_.Exception.Message)" }
+                $health = [bool](Wait-AdGuardHealthy -TimeoutSec 30)
+            }
             if (-not $health -and $direct -and -not $emergency) {
                 Enter-DnsEmergency; $emergency = $true
                 Write-WatchdogLog 'emergency: DNS restored to previous servers (unfiltered)'
@@ -1095,11 +1103,13 @@ function Invoke-GameBlock {
     if (Remove-TldBlock)      { $flush = $true }
     if ($flush) { ipconfig /flushdns | Out-Null }
     if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy }
-    Install-Watchdog
 
     if ($FromTask)         { }                          # the task must not re-register itself
     elseif ($NoAutoUpdate) { Uninstall-GameBlockTask }
     else                   { Install-GameBlockTask }
+    # after the daily task, so a failure here cannot leave the PC without it; loud, because without the watchdog a
+    # crashed AdGuard is not recovered until the next run
+    try { Install-Watchdog } catch { Write-Warning "WATCHDOG NOT INSTALLED: $($_.Exception.Message). Run gb sites again." ; throw }
 
     Write-Host "Blocking $domainCount domains and $($zones.Count) zones through AdGuard Home $version." -ForegroundColor Green
     if (-not $FromTask) { Write-Host 'Done. Restart browsers to apply.' -ForegroundColor Green }
@@ -1109,7 +1119,10 @@ function Invoke-GameBlock {
 if ($MyInvocation.InvocationName -ne '.') {
     if ($Watchdog) {
         # the task must never fail loudly, and never downloads anything
-        try { Initialize-SecureDir $LogDir; Invoke-Watchdog }
+        # an unsafe log folder must not stop the recovery itself: run without a log then
+        $script:WatchdogLogOk = $true
+        try { Initialize-SecureDir $LogDir } catch { $script:WatchdogLogOk = $false }
+        try { Invoke-Watchdog }
         catch { try { Write-WatchdogLog "error: $($_.Exception.Message)" } catch { } }
         exit 0
     }
