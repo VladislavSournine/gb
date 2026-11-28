@@ -29,8 +29,9 @@ Assert-Equal 'remove restores original' $original (Remove-BlockSection $withBloc
 Assert-Equal 'remove on clean hosts'    $original (Remove-BlockSection $original)
 
 # --- scheduled task command ---
-$taskCmd = Get-TaskCommand 'https://example.org/s.ps1'
-Assert-Equal 'task cmd passes -FromTask'      $true ($taskCmd.EndsWith('-FromTask'))
+$taskCmd = Get-TaskCommand 'https://example.org/s.ps1' 'C:\Program Files\AdGuardHome\gb-watchdog.ps1'
+Assert-Equal 'task cmd passes -FromTask (both paths)' $true (([regex]::Matches($taskCmd, '-FromTask')).Count -ge 2)
+Assert-Equal 'task cmd falls back to local copy' $true ($taskCmd.Contains("'C:\Program Files\AdGuardHome\gb-watchdog.ps1'"))
 Assert-Equal 'task cmd has no double quotes'  $false ($taskCmd.Contains('"'))
 Assert-Equal 'task cmd parses'                $true ([bool][scriptblock]::Create($taskCmd))
 Assert-Equal 'task cmd enables TLS 1.2 first'  $true ($taskCmd.StartsWith('[Net.ServicePointManager]::SecurityProtocol = ''Tls12''; '))
@@ -164,6 +165,14 @@ Assert-Equal 'loopback: space separated' $true (Test-PointsToLoopback '10.0.0.1 
 Assert-Equal 'loopback: other servers'  $false (Test-PointsToLoopback '10.0.0.1,8.8.8.8')
 Assert-Equal 'loopback: 127.0.0.10 is not ours' $false (Test-PointsToLoopback '127.0.0.10')
 Assert-Equal 'loopback: empty'          $false (Test-PointsToLoopback '')
+
+# --- watchdog task command ---
+$wc = Get-WatchdogTaskCommand 'C:\Program Files\AdGuardHome\gb-watchdog.ps1'
+Assert-Equal 'watchdog cmd: runs local file' $true ($wc.Contains('-File "C:\Program Files\AdGuardHome\gb-watchdog.ps1"'))
+Assert-Equal 'watchdog cmd: -Watchdog'       $true ($wc.TrimEnd().EndsWith('-Watchdog'))
+Assert-Equal 'watchdog cmd: -NoProfile'      $true ($wc.Contains('-NoProfile'))
+Assert-Equal 'watchdog cmd: offline'         $true (-not $wc.Contains('Invoke-RestMethod') -and -not $wc.Contains('irm'))
+Assert-Equal 'watchdog: Invoke-Watchdog defined' $true ($null -ne (Get-Command Invoke-Watchdog -ErrorAction SilentlyContinue))
 
 # --- script shape ---
 $parseErrors = $null; $parseTokens = $null
