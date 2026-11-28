@@ -35,8 +35,8 @@ function Show-GbHelp {
     Write-Host @'
 gb - game block (run in PowerShell as Administrator)
 
-  gb sites                 block game sites (hosts) + install auto-update task
-  gb sites -Remove         remove the site block, zone rules, the task and browser policies
+  gb sites                 block sites (local AdGuard Home DNS filter) + auto-update + watchdog
+  gb sites -Remove         remove AdGuard, the watchdog, the tasks and browser policies; restore DNS
   gb apps -AuditOnly       AppLocker test mode: only log what would be blocked
   gb apps                  block programs from apps-block.txt
   gb apps -Strict          only Windows + Program Files may run for students

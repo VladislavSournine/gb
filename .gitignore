@@ -1,0 +1,24 @@
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Secrets / env
+.env
+.env.*
+!.env.example
+secrets/
+.claude/settings.local.json
+
+# Logs / build artifacts
+*.log
+logs/
+build/
+dist/
+coverage/
+
+# CodeGraph (optional local index)
+.codegraph/
