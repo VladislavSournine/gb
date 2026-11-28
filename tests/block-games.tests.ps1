@@ -116,5 +116,62 @@ if ($env:GAMEBLOCK_LIST_FILE) {
     Assert-Equal 'real list no IPs'    0 (@($real | Where-Object { $_ -match '^0\.0\.0\.0 \d+\.\d+\.\d+\.\d+$' }).Count)
 }
 
+# --- ConvertTo-AdGuardRules / Test-SameText ---
+Assert-Equal 'rules: contract example' @('||friv.com^','||ru^','@@||youtube.com^','||gb-health.invalid^') `
+  (ConvertTo-AdGuardRules -Lines @('friv.com','FRIV.com','m.youtube.com') -Allow @('youtube.com') -Zones @('.ru'))
+Assert-Equal 'rules: urls cleaned, no www added' @('||friv.com^','||gb-health.invalid^') (ConvertTo-AdGuardRules -Lines @('https://FRIV.com/x','# c','1.2.3.4') -Allow @() -Zones @())
+Assert-Equal 'rules: same input same text' (ConvertTo-AdGuardRules -Lines @('b.com','a.com') -Allow @() -Zones @()) (ConvertTo-AdGuardRules -Lines @('a.com','b.com') -Allow @() -Zones @())
+Assert-Equal 'rules: custom-block all valid' $true ((ConvertTo-AdGuardRules -Lines (Get-Content "$PSScriptRoot/../custom-block.txt") -Allow @() -Zones @()) -contains '||tiktok.com^')
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "gb-test-$PID"; New-Item -ItemType Directory $tmp -Force | Out-Null
+try {
+    Assert-Equal 'sametext: missing file' $false (Test-SameText -Path "$tmp/none.txt" -Lines @('a'))
+    [IO.File]::WriteAllLines("$tmp/same.txt", [string[]]@('a', 'b'))
+    Assert-Equal 'sametext: equal file'     $true  (Test-SameText -Path "$tmp/same.txt" -Lines @('a', 'b'))
+    Assert-Equal 'sametext: different file' $false (Test-SameText -Path "$tmp/same.txt" -Lines @('a', 'c'))
+
+    # --- Test-FileSha256 ---
+    [IO.File]::WriteAllText("$tmp/abc.bin", 'abc')
+    $abcSha = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    Assert-Equal 'sha256: matches'                 $true  (Test-FileSha256 -Path "$tmp/abc.bin" -Expected $abcSha)
+    Assert-Equal 'sha256: upper-case expected'     $true  (Test-FileSha256 -Path "$tmp/abc.bin" -Expected $abcSha.ToUpper())
+    Assert-Equal 'sha256: wrong value'             $false (Test-FileSha256 -Path "$tmp/abc.bin" -Expected ('0' * 64))
+} finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# --- Get-WatchdogAction ---
+Assert-Equal 'watchdog: healthy -> None'            'None'            (Get-WatchdogAction -Health $true -ViaAdGuard $true -Direct $true -UpstreamFails 0 -Emergency $false)
+Assert-Equal 'watchdog: healthy, direct down -> None' 'None'          (Get-WatchdogAction -Health $true -ViaAdGuard $true -Direct $false -UpstreamFails 0 -Emergency $false)
+Assert-Equal 'watchdog: healthy + emergency -> Restore' 'Restore'     (Get-WatchdogAction -Health $true -ViaAdGuard $true -Direct $true -UpstreamFails 0 -Emergency $true)
+Assert-Equal 'watchdog: upstream fails 0 -> RefreshUpstream' 'RefreshUpstream' (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $true -UpstreamFails 0 -Emergency $false)
+Assert-Equal 'watchdog: upstream fails 1 -> RefreshUpstream' 'RefreshUpstream' (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $true -UpstreamFails 1 -Emergency $false)
+Assert-Equal 'watchdog: upstream fails 2 -> Emergency'       'Emergency'       (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $true -UpstreamFails 2 -Emergency $false)
+Assert-Equal 'watchdog: upstream fails 5 -> Emergency'       'Emergency'       (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $true -UpstreamFails 5 -Emergency $false)
+Assert-Equal 'watchdog: health down -> Restart'              'Restart'         (Get-WatchdogAction -Health $false -ViaAdGuard $false -Direct $true -UpstreamFails 0 -Emergency $false)
+Assert-Equal 'watchdog: health down, direct down -> Restart' 'Restart'         (Get-WatchdogAction -Health $false -ViaAdGuard $false -Direct $false -UpstreamFails 0 -Emergency $false)
+Assert-Equal 'watchdog: network down -> None' 'None' (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $false -UpstreamFails 5 -Emergency $false)
+Assert-Equal 'watchdog: network down in emergency -> None' 'None' (Get-WatchdogAction -Health $true -ViaAdGuard $false -Direct $false -UpstreamFails 0 -Emergency $true)
+
+# --- ConvertFrom-DhcpNameServer ---
+Assert-Equal 'dhcp: contract example'   @('10.0.0.1', '10.0.0.2') (ConvertFrom-DhcpNameServer -Values @('10.0.0.1 10.0.0.2', '10.0.0.1'))
+Assert-Equal 'dhcp: loopback/junk dropped' @('10.0.0.1') (ConvertFrom-DhcpNameServer -Values @('::1', '127.0.0.1', 'junk', '10.0.0.1'))
+Assert-Equal 'dhcp: comma separated'    @('8.8.8.8', '1.1.1.1') (ConvertFrom-DhcpNameServer -Values @('8.8.8.8,1.1.1.1'))
+Assert-Equal 'dhcp: null -> empty'      0 @(ConvertFrom-DhcpNameServer -Values $null).Count
+
+# --- Test-KillablePortOwner ---
+Assert-Equal 'port owner: AdGuardHome not killable'  $false (Test-KillablePortOwner -ProcessName 'AdGuardHome' -OwnerSid 'S-1-5-21-1-2-3-1001')
+Assert-Equal 'port owner: AdGuardHome as SYSTEM'     $false (Test-KillablePortOwner -ProcessName 'AdGuardHome' -OwnerSid 'S-1-5-18')
+Assert-Equal 'port owner: SYSTEM not killable'       $false (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-18')
+Assert-Equal 'port owner: LocalService not killable' $false (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-19')
+Assert-Equal 'port owner: NetworkService not killable' $false (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-20')
+Assert-Equal 'port owner: user process killable'     $true  (Test-KillablePortOwner -ProcessName 'powershell' -OwnerSid 'S-1-5-21-1-2-3-1001')
+
+# --- ConvertTo-SavedDns / ConvertFrom-SavedDns ---
+Assert-Equal 'saved dns round-trip: empty -> dhcp'   'dhcp' (ConvertTo-SavedDns -Servers @())
+Assert-Equal 'saved dns round-trip: dhcp -> empty'   0 @(ConvertFrom-SavedDns -Value 'dhcp').Count
+Assert-Equal 'saved dns round-trip: servers -> text' '1.1.1.1,8.8.8.8' (ConvertTo-SavedDns -Servers @('1.1.1.1', '8.8.8.8'))
+Assert-Equal 'saved dns round-trip: text -> servers' @('1.1.1.1', '8.8.8.8') (ConvertFrom-SavedDns -Value '1.1.1.1,8.8.8.8')
+Assert-Equal 'saved dns round-trip: servers both ways' @('1.1.1.1', '8.8.8.8') (ConvertFrom-SavedDns -Value (ConvertTo-SavedDns -Servers @('1.1.1.1', '8.8.8.8')))
+
 if ($script:failed) { Write-Host "$script:failed test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All tests passed' -ForegroundColor Green
