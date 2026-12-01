@@ -169,6 +169,21 @@ Assert-Equal 'watchdog cmd: -NoProfile'      $true ($wc.Contains('-NoProfile'))
 Assert-Equal 'watchdog cmd: offline'         $true (-not $wc.Contains('Invoke-RestMethod') -and -not $wc.Contains('irm'))
 Assert-Equal 'watchdog: Invoke-Watchdog defined' $true ($null -ne (Get-Command Invoke-Watchdog -ErrorAction SilentlyContinue))
 
+# --- regression: two DHCP DNS servers ended up as one upstream '109.86.2.2 8.8.8.8' and AdGuard refused to start
+$two = { param($u) New-AdGuardYaml -Upstream $u -User 'gb' -PasswordHash '$2y$10$abc' -RulesPath 'C:\x\gb-rules.txt' }
+foreach ($case in @(@{ N = 'space-joined'; U = @('109.86.2.2 8.8.8.8') },
+                    @{ N = 'wrapped array'; U = @(, [string[]]@('109.86.2.2', '8.8.8.8')) },
+                    @{ N = 'plain array'; U = [string[]]@('109.86.2.2', '8.8.8.8') })) {
+    $y = & $two $case.U
+    Assert-Equal "upstream ($($case.N)): first server own line"  $true ($y -match "(?m)^\s*-\s*'109\.86\.2\.2'\s*$")
+    Assert-Equal "upstream ($($case.N)): second server own line" $true ($y -match "(?m)^\s*-\s*'8\.8\.8\.8'\s*$")
+    Assert-Equal "upstream ($($case.N)): no joined value"        $false ($y -match '109\.86\.2\.2 8\.8\.8\.8')
+}
+$threw = $false; try { [void](& $two @()) } catch { $threw = $true }
+Assert-Equal 'upstream: none -> throws, no broken yaml' $true $threw
+$src = Get-Content "$PSScriptRoot/../block-games.ps1" -Raw
+Assert-Equal 'no @() around array-returning helpers' $false ($src -match '@\((Get-DhcpUpstream|ConvertFrom-DhcpNameServer|ConvertFrom-SavedDns|Get-SavedDnsGuids)\b')
+
 # --- script shape ---
 $parseErrors = $null; $parseTokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot/../block-games.ps1").Path, [ref]$parseTokens, [ref]$parseErrors)

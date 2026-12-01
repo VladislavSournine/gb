@@ -267,6 +267,9 @@ function New-AdGuardYaml {
     )
     $q = { param($v) "'" + ([string]$v).Replace("'", "''") + "'" }
     $bind = ($BindHosts | ForEach-Object { '    - ' + (& $q $_) }) -join "`n"
+    # one valid IPv4 per entry, whatever shape arrived ('a b' from a wrapped array made AdGuard refuse to start)
+    $Upstream = ConvertFrom-DhcpNameServer $Upstream
+    if ($Upstream.Count -eq 0) { throw 'New-AdGuardYaml: no valid upstream DNS server.' }
     $ups = ($Upstream | ForEach-Object { '    - ' + (& $q $_) }) -join "`n"
     $rules = & $q $RulesPath
     $text = @"
@@ -610,7 +613,7 @@ function Restore-AdapterDns {
         try {
             $p = Get-ItemProperty -Path $key -ErrorAction Stop
             $v4 = [string]$p.V4; $v6 = [string]$p.V6
-            $s4 = @(ConvertFrom-SavedDns $v4); $s6 = @(ConvertFrom-SavedDns $v6)
+            $s4 = ConvertFrom-SavedDns $v4; $s6 = ConvertFrom-SavedDns $v6   # no @(): it would wrap the array in another one
             foreach ($pair in @(@('Tcpip', $s4), @('Tcpip6', $s6))) {
                 $ifKey = "$AdapterRegBase\$($pair[0])\Parameters\Interfaces\$guid"
                 if (Test-Path $ifKey) { New-ItemProperty -Path $ifKey -Name NameServer -Value (@($pair[1]) -join ',') -PropertyType String -Force -ErrorAction Stop | Out-Null }
@@ -901,8 +904,8 @@ function Invoke-Watchdog {
 
     # 1. school DNS changed -> new config
     $targets = @(Get-AdapterDnsTargets)
-    $upstream = @(Get-DhcpUpstream $targets)
-    if ($upstream.Count -eq 0) { $upstream = @(ConvertFrom-DhcpNameServer (Get-StateValue 'Upstream')) }
+    $upstream = Get-DhcpUpstream $targets   # no @(): it would wrap the array in another one
+    if ($upstream.Count -eq 0) { $upstream = ConvertFrom-DhcpNameServer (Get-StateValue 'Upstream') }
     $saved = Get-StateValue 'Upstream'
     if ($upstream.Count -gt 0 -and ($upstream -join ',') -ne $saved) {
         $yaml = (New-AdGuardYaml -Upstream $upstream -User $AdGuardUser -PasswordHash $AdGuardPasswordHash -RulesPath "$AdGuardDir\gb-rules.txt") + "`n"
@@ -1053,8 +1056,8 @@ function Invoke-GameBlock {
 
     # 2. upstream: DHCP DNS of the active adapters, else the last one that worked
     $targets = @(Get-AdapterDnsTargets)
-    $upstream = @(Get-DhcpUpstream $targets)
-    if ($upstream.Count -eq 0) { $upstream = @(ConvertFrom-DhcpNameServer (Get-StateValue 'Upstream')) }
+    $upstream = Get-DhcpUpstream $targets   # no @(): it would wrap the array in another one
+    if ($upstream.Count -eq 0) { $upstream = ConvertFrom-DhcpNameServer (Get-StateValue 'Upstream') }
     if ($upstream.Count -eq 0) { throw 'No DNS server from DHCP known; DNS not switched.' }
 
     # 3. install / update AdGuard (files only when changed)
