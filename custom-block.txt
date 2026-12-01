@@ -106,6 +106,11 @@ y8.com
 uk.y8.com
 ru.y8.com
 en.y8.com
+# Invoker (Dota 2): тренажери заклинань; itch.io з іграми Invoker вже є в UT1
+invoker-game.com
+invokergame.com
+invoker-trainer.com
+playgama.com
 
 # --- Хмарні ігри: Roblox і Minecraft прямо в браузері ---
 easyfun.gg
