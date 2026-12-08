@@ -86,6 +86,7 @@ easy-games.io
 pranx.com
 webcammictest.com
 myinstants.com
+am.net.ua
 # Geometry Dash Lite і копії (частина вже є в UT1)
 geometrydashlite.io
 geometrydashlite.com
