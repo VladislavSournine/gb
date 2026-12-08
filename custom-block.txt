@@ -75,6 +75,7 @@ retakes.io
 playgama.com
 app.cinevva.com
 easy-games.io
+pranx.com
 # Geometry Dash Lite і копії (частина вже є в UT1)
 geometrydashlite.io
 geometrydashlite.com
