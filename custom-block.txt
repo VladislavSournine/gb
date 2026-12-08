@@ -69,6 +69,14 @@ games.roblox.com
 
 # --- Браузерні ігри, яких немає в основному списку (UT1) ---
 igru.com.ua
+# igru.net і схожі адреси (зона .ru вже заблокована цілком у block-tld.txt)
+igru.net
+igru.com
+igru.ua
+igry.net
+igry.com.ua
+igri.net
+igri.com.ua
 ufra.com.ua
 crazygames.com.ua
 retakes.io
