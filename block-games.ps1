@@ -784,6 +784,14 @@ function Write-AdGuardFile {
     [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
 }
 
+function Clear-AdGuardFilterCache {
+    <# Deletes AdGuard's own copy of the rules (<WorkDir>/data/filters). AdGuard loads that copy at start and re-reads
+       our rules file only on its hourly refresh, so without this new sites stay unblocked. Call with the service stopped. #>
+    param([string] $WorkDir)
+    $cache = Join-Path (Join-Path $WorkDir 'data') 'filters'
+    if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force -ErrorAction Stop }
+}
+
 function Update-AdGuard {
     <# Brings the AdGuard Home service to the wanted exe, rules and config; writes files and restarts the service
        only when something changed. Hashes are of OUR generated texts, never of the yaml on disk (AdGuard rewrites
@@ -812,6 +820,8 @@ function Update-AdGuard {
             }
         }
         Write-AdGuardFile $rulesPath $RulesText
+        try { Clear-AdGuardFilterCache -WorkDir $AdGuardDir }   # failing here keeps the old rules, not the PC offline
+        catch { Write-Warning "AdGuard filter cache not cleared, new sites apply within an hour: $($_.Exception.Message)" }
         Write-AdGuardFile $yamlPath $YamlText      # before the first install, so the setup wizard never starts
         if (-not $svc) { Install-AdGuardService }
         Write-Host "AdGuard Home $Version configured."

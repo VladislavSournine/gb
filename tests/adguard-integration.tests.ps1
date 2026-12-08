@@ -50,6 +50,17 @@ try {
         $r = Resolve-Test $case[1]
         Assert-Equal $case[0] $true ([bool]$r -and $r -ne '0.0.0.0')
     }
+
+    # new rules after a restart: AdGuard keeps its own copy in data/filters and would load that stale copy
+    Stop-Process -Id $proc.Id -Force; $proc.WaitForExit(5000) | Out-Null
+    $rulesText = ConvertTo-AdGuardRules -Lines @('friv.com', 'igru.net') -Allow @('kinogo.ru') -Zones @('.ru')
+    [IO.File]::WriteAllText($rules, ((@($rulesText) -join "`n") + "`n"))
+    Clear-AdGuardFilterCache -WorkDir $tmp
+    $proc = Start-Process -FilePath $env:ADGUARD_EXE -ArgumentList @('-w', $tmp, '-c', $yamlPath, '--no-check-update') -PassThru -RedirectStandardOutput (Join-Path $tmp 'out2.log') -RedirectStandardError (Join-Path $tmp 'err2.log')
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (Resolve-Test 'gb-health.invalid') -ne '0.0.0.0') { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Seconds 3
+    Assert-Equal 'blocked after rules change + restart: igru.net' '0.0.0.0' (Resolve-Test 'igru.net')
 }
 finally {
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; $proc.WaitForExit(5000) | Out-Null }
