@@ -162,14 +162,22 @@ function ConvertTo-TldNamespaces {
 
 function ConvertTo-AdGuardRules {
     <# List lines + allow list + zones ('.ru') -> AdGuard rules: sorted unique "||d^" blocks (no www. added, allowed domains
-       skipped), then "||zone^" in the given order, then sorted "@@||d^" for the allowed domains, then the health probe.
+       skipped), then sorted unique "/regex/" lines (bad regex skipped with a warning), then "||zone^" in the given order, then sorted "@@||d^" for the allowed domains, then the health probe.
        No pipelines on purpose: Windows PowerShell 5.1 is slow with them on ~80k items. #>
     param([string[]] $Lines, [string[]] $Allow = @(), [string[]] $Zones = @())
     $allowSet = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($a in $Allow) { $c = ConvertTo-CleanDomain $a; if ($c) { [void]$allowSet.Add($c) } }
     $set = [System.Collections.Generic.HashSet[string]]::new()
+    $regexSet = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($line in $Lines) {
         if ($null -eq $line) { continue }
+        $r = $line.Trim()
+        if ($r.Length -gt 2 -and $r.StartsWith('/') -and $r.EndsWith('/')) {   # "/geometry-?dash/" = AdGuard regex rule
+            $r = $r.ToLowerInvariant()
+            try { [void][regex]::new($r.Substring(1, $r.Length - 2)); [void]$regexSet.Add($r) }
+            catch { Write-Warning "Bad regex rule skipped: $r" }
+            continue
+        }
         if ($CleanDomainRegex.IsMatch($line) -and -not $IpRegex.IsMatch($line)) { $d = $line }
         else { $d = ConvertTo-CleanDomain $line; if (-not $d) { continue } }
         if ($allowSet.Count -and (Test-Allowed $d $allowSet)) { continue }
@@ -183,6 +191,10 @@ function ConvertTo-AdGuardRules {
     [Array]::Sort($allows, [StringComparer]::Ordinal)
     $out = [System.Collections.Generic.List[string]]::new()
     foreach ($b in $blocks) { $out.Add("||$b^") }
+    $regexes = [string[]]::new($regexSet.Count)
+    $regexSet.CopyTo($regexes)
+    [Array]::Sort($regexes, [StringComparer]::Ordinal)
+    foreach ($r in $regexes) { $out.Add($r) }
     $zoneSeen = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($z in $Zones) {
         if ($null -eq $z) { continue }

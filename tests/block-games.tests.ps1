@@ -40,7 +40,8 @@ Assert-Equal 'task cmd enables TLS 1.2 first'  $true ($taskCmd.StartsWith('[Net.
 $customRules = ConvertTo-AdGuardRules -Lines (Get-Content "$PSScriptRoot/../custom-block.txt") -Allow @() -Zones @()
 Assert-Equal 'custom: commented ignored'   $false ($customRules -contains '||discord.com^')
 Assert-Equal 'custom: all lines valid'     0 (@(Get-Content "$PSScriptRoot/../custom-block.txt" |
-    Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('#') -and -not (ConvertTo-CleanDomain $_) }).Count)
+    Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('#') -and -not (ConvertTo-CleanDomain $_) -and
+        -not ((ConvertTo-AdGuardRules -Lines @($_) -Allow @() -Zones @()) -contains $_.Trim().ToLowerInvariant()) }).Count)
 
 # --- allow list: the domain and all its subdomains stay open, look-alikes are still blocked
 Assert-Equal 'allow: domain + subdomains skipped' @('||notyoutube.com^','@@||youtube.com^','||gb-health.invalid^') `
@@ -59,6 +60,8 @@ Assert-Equal 'zones: repo lines valid'   0 (@(Get-Content "$PSScriptRoot/../bloc
 Assert-Equal 'rules: contract example' @('||friv.com^','||ru^','@@||youtube.com^','||gb-health.invalid^') `
   (ConvertTo-AdGuardRules -Lines @('friv.com','FRIV.com','m.youtube.com') -Allow @('youtube.com') -Zones @('.ru'))
 Assert-Equal 'rules: urls cleaned, no www added' @('||friv.com^','||gb-health.invalid^') (ConvertTo-AdGuardRules -Lines @('https://FRIV.com/x','# c','1.2.3.4') -Allow @() -Zones @())
+Assert-Equal 'rules: /regex/ kept after blocks' @('||friv.com^','/geometry-?dash/','||ru^','||gb-health.invalid^') `
+  (ConvertTo-AdGuardRules -Lines @('friv.com',' /Geometry-?dash/ ','/geometry-?dash/','/(/','//') -Allow @() -Zones @('.ru') 3>$null)
 Assert-Equal 'rules: same input same text' (ConvertTo-AdGuardRules -Lines @('b.com','a.com') -Allow @() -Zones @()) (ConvertTo-AdGuardRules -Lines @('a.com','b.com') -Allow @() -Zones @())
 Assert-Equal 'rules: custom-block all valid' $true ((ConvertTo-AdGuardRules -Lines (Get-Content "$PSScriptRoot/../custom-block.txt") -Allow @() -Zones @()) -contains '||tiktok.com^')
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "gb-test-$PID"; New-Item -ItemType Directory $tmp -Force | Out-Null

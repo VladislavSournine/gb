@@ -90,6 +90,10 @@ myinstants.com
 am.net.ua
 games.io
 # Geometry Dash Lite і копії (частина вже є в UT1)
+# будь-яка адреса з geometrydash / geometry-dash / geometrylite / geometryvibes у назві (правила AdGuard /regex/)
+/geometry-?dash/
+/geometry-?lite/
+/geometry-?vibes/
 geometrydashlite.io
 geometrydashlite.com
 geometrydashlite.net
