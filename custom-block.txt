@@ -155,6 +155,15 @@ devvyyxyz.itch.io
 akylyar.itch.io
 andrel3tra.itch.io
 murgee.com
+# MSN Play (msn.com/play): сама сторінка на www.msn.com (її не чіпаємо — там новини і стартова Edge),
+# але ігри вантажаться з *.cdn.msnfun.com і серверів розробників
+msnfun.com
+zone.msn.com
+games.msn.com
+mobinozer.com
+colorsort.aisensia.com
+amazinggamesnetwork.com
+veck.io
 # Invoker (Dota 2): тренажери заклинань; itch.io з іграми Invoker вже є в UT1
 invoker-game.com
 invokergame.com
