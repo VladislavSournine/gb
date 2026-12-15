@@ -146,6 +146,15 @@ y8.com
 uk.y8.com
 ru.y8.com
 en.y8.com
+# автоклікери: будь-яка адреса з autoclicker / auto-clicker / mouseclicker / mouse-clicker у назві + сторінки на itch.io
+/auto-?clicker/
+/mouse-?clicker/
+francescocode.itch.io
+linuipis.itch.io
+devvyyxyz.itch.io
+akylyar.itch.io
+andrel3tra.itch.io
+murgee.com
 # Invoker (Dota 2): тренажери заклинань; itch.io з іграми Invoker вже є в UT1
 invoker-game.com
 invokergame.com
