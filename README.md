@@ -46,6 +46,8 @@
 | `gb apps` / `gb apps -Strict` | заблокувати програми |
 | `gb apps -Undo` | відкат AppLocker на крок назад |
 | `gb apps -Remove` | вимкнути всі правила AppLocker |
+| `gb unblock 45` / `gb unblock` | [тимчасово зняти блокування](#тимчасово-зняти-блокування-gb-unblock) сайтів і програм: на 45 хвилин / до 00:00 |
+| `gb unblock -Cancel` | повернути блокування достроково |
 | `gb find -All -OutDir E:\` | знайти ігри |
 | `gb uninstall` | прибрати саму команду `gb` (блокування лишаються) |
 
@@ -56,6 +58,29 @@
 - Встановлюються два файли: `C:\Program Files\SysTools\gb.ps1` і `C:\Windows\gb.cmd`. Писати в ці теки можуть лише адміністратори, тож учень не підмінить команду. Execution Policy змінювати не треба.
 - Без прав адміністратора `gb` одразу зупиняється.
 - Повторний запуск інсталятора оновлює `gb.ps1`. Потрібно лише тоді, коли змінився сам `gb.ps1`, а не інші скрипти.
+
+### Тимчасово зняти блокування: `gb unblock`
+
+```powershell
+gb unblock 45        # сайти й програми відкриті 45 хвилин
+gb unblock           # до 00:00
+gb unblock -Cancel   # заблокувати знову зараз
+```
+
+- Повторний `gb unblock` змінює час завершення.
+- Блокування повертає задача `GameBlockReblock` (від імені SYSTEM, інтернет їй не потрібен). Якщо в цей час ПК був вимкнений, вона спрацює після ввімкнення. Якщо щось не вдалося, спроба повторюється кожні 5 хвилин.
+- Політика AppLocker повертається точно такою, як була, разом із режимом `-Strict` чи `-AuditOnly`.
+- `gb sites` під час паузи одразу повертає блокування сайтів, а `gb apps` (з будь-яким параметром) завершує паузу для програм.
+- Гра, запущена під час паузи, працює, доки її не закриють: AppLocker перевіряє лише запуск. Після паузи перезапусти браузери або комп'ютер.
+- Локальні копії скриптів для задачі лежать у `C:\Program Files\GameBlock`.
+- Якщо `gb` встановили до появи цієї команди, один раз запусти інсталятор ще раз.
+
+Пілот з гілки на одному ПК, без інсталятора:
+
+```powershell
+$b = 'https://raw.githubusercontent.com/VladislavSournine/gb/<гілка>'
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((irm "$b/unblock.ps1"))) 10 -RepoBase $b
+```
 
 ## Відкат: коротко
 
@@ -356,6 +381,7 @@ $u = 'https://raw.githubusercontent.com/VladislavSournine/gb/main/block-apps.ps1
 pwsh ./tests/block-games.tests.ps1
 pwsh ./tests/apps.tests.ps1
 pwsh ./tests/gb.tests.ps1
+pwsh ./tests/unblock.tests.ps1
 pwsh ./tests/add-rules.tests.ps1
 ```
 

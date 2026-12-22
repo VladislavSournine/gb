@@ -196,5 +196,63 @@ Assert-Equal 'script: no -NoWww parameter' $false ($paramNames -contains 'NoWww'
 Assert-Equal 'script: has -AdGuardVersion and -Watchdog' $true (($paramNames -contains 'AdGuardVersion') -and ($paramNames -contains 'Watchdog'))
 Assert-Equal 'removed: Get-BlockEntries gone' $null (Get-Command Get-BlockEntries -ErrorAction SilentlyContinue)
 
+# --- pause (gb unblock): the system side is replaced by stubs, state lives in a hashtable ---
+$now = [DateTime]::new(2026, 12, 22, 10, 0, 0, [DateTimeKind]::Utc)
+Assert-Equal 'paused: future'        $true  (Test-Paused '2026-12-22T10:45:00.0000000Z' $now)
+Assert-Equal 'paused: end reached'   $false (Test-Paused '2026-12-22T10:00:00.0000000Z' $now)
+Assert-Equal 'paused: past'          $false (Test-Paused '2026-12-22T09:59:59.0000000Z' $now)
+Assert-Equal 'paused: empty'         $false (Test-Paused '' $now)
+Assert-Equal 'paused: garbage'       $false (Test-Paused 'tomorrow-ish' $now)
+
+$state = @{}; $calls = [System.Collections.Generic.List[string]]::new()
+$installed = $true; $switched = $false; $watchdogFails = $false
+function Get-StateValue { param($Name) [string]$state[$Name] }
+function Set-StateValue { param($Name, $Value) $state[$Name] = $Value }
+function Test-SiteBlockInstalled { $installed }
+function Get-SavedDnsGuids { return ,[string[]]@('{a}') }
+function Test-AdaptersSwitched { $switched }
+function Install-Watchdog { if ($watchdogFails) { throw 'no task' }; $calls.Add('watchdog') }
+function Enter-DnsEmergency { $calls.Add('emergency'); $state['Emergency'] = '1' }
+function Clear-DnsCacheNow { $calls.Add('flush') }
+function Write-WatchdogLog { }
+function Stop-PortSquatters { $calls.Add('squatters'); 0 }
+$future = [DateTime]::UtcNow.AddHours(1).ToString('o'); $past = [DateTime]::UtcNow.AddMinutes(-1).ToString('o')
+
+Suspend-GameBlock $future 6>$null
+Assert-Equal 'suspend: watchdog updated before DNS' 'watchdog,emergency,flush' ($calls -join ',')
+Assert-Equal 'suspend: end time stored' $future $state['UnblockUntil']
+
+$state.Clear(); $calls.Clear(); $installed = $false
+Suspend-GameBlock $future 6>$null
+Assert-Equal 'suspend: no site block -> untouched' '0/0' "$($state.Count)/$($calls.Count)"
+
+$installed = $true; $watchdogFails = $true; $err = ''
+try { Suspend-GameBlock $future 6>$null } catch { $err = $_.Exception.Message }
+Assert-Equal 'suspend: watchdog failure -> still blocked' 'no task||' "$err|$($state['UnblockUntil'])|$($calls -join ',')"
+
+$err = ''; try { Suspend-GameBlock $past 6>$null } catch { $err = 'rejected' }
+Assert-Equal 'suspend: past time rejected' 'rejected' $err
+
+function Test-Path { $true }   # the state key "exists"
+$calls.Clear(); $state['UnblockUntil'] = $future; $switched = $false
+Invoke-Watchdog
+Assert-Equal 'watchdog: paused -> does nothing' '' ($calls -join ',')
+$switched = $true
+Invoke-Watchdog
+Assert-Equal 'watchdog: paused but switched -> unblocks again' 'emergency' ($calls -join ',')
+
+function Get-AdapterDnsTargets { [pscustomobject]@{ InterfaceIndex = 1; InterfaceGuid = '{a}'; Name = 'eth' } }
+function Get-DhcpUpstream { return ,[string[]]@('10.0.0.1') }
+function Get-AdapterRegValue { '127.0.0.1' }
+function Wait-AdGuardHealthy { $true }
+function Test-ResolvesA { $true }
+function Save-AdapterDns { }
+function Set-AdapterDnsToAdGuard { $calls.Add('adguard') }
+$calls.Clear(); $state['UnblockUntil'] = $past; $state['Emergency'] = '1'; $state['Upstream'] = '10.0.0.1'
+Invoke-Watchdog
+Assert-Equal 'watchdog: pause over -> blocks again' 'squatters,adguard,flush' ($calls -join ',')
+Assert-Equal 'watchdog: pause over -> state cleared' '|0' "$($state['UnblockUntil'])|$($state['Emergency'])"
+Remove-Item Function:Test-Path
+
 if ($script:failed) { Write-Host "$script:failed test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All tests passed' -ForegroundColor Green

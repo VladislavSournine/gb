@@ -10,7 +10,7 @@
 $RepoBase   = 'https://raw.githubusercontent.com/VladislavSournine/gb/main'
 $InstallDir = "$env:ProgramFiles\SysTools"
 $ShimPath   = "$env:SystemRoot\gb.cmd"
-$Commands   = [ordered]@{ sites = 'block-games.ps1'; apps = 'block-apps.ps1'; find = 'find-games.ps1' }
+$Commands   = [ordered]@{ sites = 'block-games.ps1'; apps = 'block-apps.ps1'; find = 'find-games.ps1'; unblock = 'unblock.ps1' }
 $ArrayParams = @('-Extra', '-ListUrl')   # [string[]] parameters of the scripts
 
 function Get-GbScript {
@@ -42,6 +42,8 @@ gb - game block (run in PowerShell as Administrator)
   gb apps -Strict          only Windows + Program Files may run for students
   gb apps -Undo            roll back to the AppLocker policy before the last run
   gb apps -Remove          turn all AppLocker rules off
+  gb unblock [45]          open sites and programs for 45 minutes (no number: until midnight)
+  gb unblock -Cancel       block them again now
   gb find [-All] [-OutDir E:\]   find installed games (changes nothing)
   gb uninstall             remove the gb command from this PC
 

@@ -210,5 +210,35 @@ Assert-Equal 'apps-block.txt: no invalid lines' 0 @($shipped | Where-Object { $_
 Assert-Equal 'apps-block.txt: has rules'        $true ($shipped.Count -gt 10)
 Assert-Equal 'apps-block.txt: builds valid xml' $true ([bool]([xml](New-AppLockerPolicyXml -Rules $shipped)))
 
+# --- pause / resume (gb unblock): registry and AppLocker replaced by stubs ---
+$strictXml = New-AppLockerPolicyXml -Rules @((ConvertFrom-RuleLine 'path: %OSDRIVE%\Games\*')) -Strict
+Assert-Equal 'has rules: real policy'  $true  (Test-PolicyHasRules $strictXml)
+Assert-Equal 'has rules: empty policy' $false (Test-PolicyHasRules (New-EmptyPolicyXml))
+Assert-Equal 'has rules: no collections' $false (Test-PolicyHasRules '<AppLockerPolicy Version="1" />')
+
+$fake = @{ Policy = $strictXml; Saved = ''; Fail = $false }
+function Get-LocalPolicyXml { $fake.Policy }
+function Get-PausedPolicy { $fake.Saved }
+function Save-PausedPolicy { param($Xml) $fake.Saved = $Xml }
+function Clear-PausedPolicy { $fake.Saved = '' }
+function Set-LocalPolicy { param($Xml, $BackupPrefix) if ($fake.Fail) { throw 'denied' }; $fake.Policy = $Xml; $fake.Prefix = $BackupPrefix }
+function Enable-AppIdService { }
+function Update-GroupPolicy { }
+
+Suspend-AppBlock 6>$null
+Assert-Equal 'pause: programs open, policy kept' $true (-not (Test-PolicyHasRules $fake.Policy) -and $fake.Saved -ceq $strictXml)
+Assert-Equal 'pause: not in the -Undo history' 'applocker-paused' $fake.Prefix
+Suspend-AppBlock 6>$null
+Assert-Equal 'pause twice: saved policy not overwritten' $strictXml $fake.Saved
+$fake.Fail = $true; try { Resume-AppBlock 6>$null } catch { }
+Assert-Equal 'resume failed: policy kept for the retry' $strictXml $fake.Saved
+$fake.Fail = $false; Resume-AppBlock 6>$null
+Assert-Equal 'resume: same policy back' $strictXml $fake.Policy
+Assert-Equal 'resume: nothing left saved' '' $fake.Saved
+$fake.Fail = $true; try { Suspend-AppBlock 6>$null } catch { }
+Assert-Equal 'pause failed: nothing left saved' '' $fake.Saved
+$fake.Fail = $false; $fake.Policy = New-EmptyPolicyXml; Suspend-AppBlock 6>$null
+Assert-Equal 'pause: no AppLocker rules -> nothing saved' '' $fake.Saved
+
 if ($script:failed) { Write-Host "$script:failed test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All tests passed' -ForegroundColor Green

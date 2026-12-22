@@ -15,6 +15,7 @@ function Assert-Equal($Name, $Expected, $Actual) {
 Assert-Equal 'map: sites'          'block-games.ps1' (Get-GbScript 'sites')
 Assert-Equal 'map: apps'           'block-apps.ps1'  (Get-GbScript 'apps')
 Assert-Equal 'map: find'           'find-games.ps1'  (Get-GbScript 'find')
+Assert-Equal 'map: unblock'        'unblock.ps1'     (Get-GbScript 'unblock')
 Assert-Equal 'map: case-insensitive' 'block-apps.ps1' (Get-GbScript 'APPS')
 Assert-Equal 'map: unknown -> null' $null (Get-GbScript 'hack')
 Assert-Equal 'map: empty -> null'   $null (Get-GbScript '')

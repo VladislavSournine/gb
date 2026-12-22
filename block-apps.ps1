@@ -45,6 +45,12 @@
 .PARAMETER BackupFile
     Restore the policy from this backup file (e.g. C:\ProgramData\GameBlock\applocker-backup-*.xml).
 
+.PARAMETER Pause
+    Used by unblock.ps1 (gb unblock): keep the current policy aside and let programs run.
+
+.PARAMETER Resume
+    Used by unblock.ps1: put the policy kept by -Pause back. Any other run of this script does this first too.
+
 .EXAMPLE
     irm https://raw.githubusercontent.com/VladislavSournine/gb/main/block-apps.ps1 | iex
 
@@ -64,12 +70,15 @@ param(
     [switch] $AuditOnly,
     [switch] $Remove,
     [switch] $Undo,
-    [string] $BackupFile
+    [string] $BackupFile,
+    [switch] $Pause,
+    [switch] $Resume
 )
 
 $SidEveryone = 'S-1-1-0'
 $SidAdmins   = 'S-1-5-32-544'
 $BackupDir   = "$env:ProgramData\GameBlock"
+$PauseKey    = 'HKLM:\SOFTWARE\GameBlockApps'   # holds the policy during gb unblock; only administrators can write here
 
 # publishers too broad to block without a product name (would break Windows / browsers / drivers)
 $ProtectedPublisherRegex = [regex]'(?i)O=(MICROSOFT|GOOGLE|MOZILLA|ADOBE|INTEL|NVIDIA|ADVANCED MICRO DEVICES|APPLE|ORACLE|ZOOM|LENOVO|HP |DELL|REALTEK|UNITY TECHNOLOGIES|JETBRAINS|PYTHON SOFTWARE)'
@@ -174,6 +183,11 @@ function New-EmptyPolicyXml {
         [void]$doc.DocumentElement.AppendChild($c)
     }
     return $doc.OuterXml
+}
+
+function Test-PolicyHasRules {
+    param([string] $Xml)
+    return (([xml]$Xml).SelectNodes('/AppLockerPolicy/RuleCollection/*').Count -gt 0)
 }
 
 function Get-UndoBackup {
@@ -286,15 +300,66 @@ function Enable-AppIdService {
     if ((Get-Service AppIDSvc).Status -ne 'Running') { Write-Warning 'Application Identity service is not running yet; rules apply after a reboot.' }
 }
 
+function Update-GroupPolicy { gpupdate /target:computer /force /wait:0 | Out-Null }
+
+function Get-LocalPolicyXml { return [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop) }
+
+function Get-PausedPolicy {
+    <# The policy kept by gb unblock, '' when there is none. A read error throws: "nothing to restore" would leave programs open. #>
+    if (-not (Test-Path $PauseKey)) { return '' }
+    return [string](Get-ItemProperty -Path $PauseKey -Name PausedPolicy -ErrorAction Stop).PausedPolicy
+}
+
+function Save-PausedPolicy {
+    param([string] $Xml)
+    New-Item -Path $PauseKey -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $PauseKey -Name PausedPolicy -Value $Xml -PropertyType String -Force -ErrorAction Stop | Out-Null
+}
+
+function Clear-PausedPolicy { if (Test-Path $PauseKey) { Remove-Item -Path $PauseKey -Recurse -Force -ErrorAction Stop } }
+
+function Suspend-AppBlock {
+    <# gb unblock: keeps the current policy in the registry and applies an empty one. #>
+    $current = Get-LocalPolicyXml
+    if (-not (Test-PolicyHasRules $current)) {
+        if (-not (Get-PausedPolicy)) { Write-Host 'Programs: not blocked on this PC.' }
+        return
+    }
+    try {
+        Save-PausedPolicy $current
+        Set-LocalPolicy -Xml (New-EmptyPolicyXml) -BackupPrefix 'applocker-paused'   # out of the -Undo history
+    } catch { Clear-PausedPolicy; throw }
+    Update-GroupPolicy
+    Write-Host 'Programs: unblocked.'
+}
+
+function Resume-AppBlock {
+    <# Applies the kept policy; it is deleted only after that succeeded, so a failed try can be repeated. #>
+    $xml = Get-PausedPolicy
+    if (-not $xml) { return }
+    Set-LocalPolicy -Xml $xml -BackupPrefix 'applocker-before-resume'
+    Clear-PausedPolicy
+    Enable-AppIdService
+    Update-GroupPolicy
+    Write-Host 'Programs: blocked again.'
+}
+
 function Invoke-BlockApps {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { throw 'Run PowerShell as Administrator.' }
     Write-Host "$(Get-Date -Format HH:mm:ss) Script downloaded, checking Windows edition..."
     $os = (Get-CimInstance Win32_OperatingSystem).Caption
-    if ($os -match 'Home') { throw "AppLocker is not available on $os (needs Pro, Education or Enterprise)." }
+    if ($os -match 'Home') {
+        if ($Pause -or $Resume) { return }   # programs were never blocked here
+        throw "AppLocker is not available on $os (needs Pro, Education or Enterprise)."
+    }
     Write-Host "$(Get-Date -Format HH:mm:ss) Securing backup folder..."
     Initialize-BackupDir
+
+    if ($Pause) { Suspend-AppBlock; return }
+    Resume-AppBlock   # any other run ends gb unblock first, so backups and -Undo see the real policy
+    if ($Resume) { return }
 
     if ($Remove) {
         Set-LocalPolicy -Xml (New-EmptyPolicyXml)

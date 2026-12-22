@@ -55,6 +55,10 @@
     Used by the scheduled task "GameBlockWatchdog": one local pass, never downloads anything. Keeps DNS working:
     restarts AdGuard, follows school DNS changes, and falls back to the previous DNS (unfiltered) in an emergency.
 
+.PARAMETER PauseUntil
+    Used by unblock.ps1 (gb unblock): give the adapters their previous DNS back until this time (ISO 8601, UTC).
+    The watchdog switches back to AdGuard after it; a normal run of this script ends the pause at once.
+
 .PARAMETER SkipBrowserPolicy
     Do not touch browser DNS-over-HTTPS policies.
 
@@ -83,6 +87,7 @@ param(
     [switch]   $NoAutoUpdate,
     [switch]   $FromTask,
     [switch]   $Watchdog,
+    [string]   $PauseUntil = '',
     [string]   $AdGuardVersion = '',
     [switch]   $SkipBrowserPolicy,
     [string]   $HostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -238,6 +243,14 @@ function Get-WatchdogAction {
     if (-not $Direct) { return 'None' }
     if ($UpstreamFails -lt 2) { return 'RefreshUpstream' }
     return 'Emergency'
+}
+
+function Test-Paused {
+    <# True while the gb unblock end time (ISO 8601, UTC) is ahead. Empty or unreadable = not paused, so the block stays. #>
+    param([string] $Until, [DateTime] $Now = [DateTime]::UtcNow)
+    $end = [DateTime]::MinValue
+    if (-not [DateTime]::TryParse($Until, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$end)) { return $false }
+    return ($end.ToUniversalTime() -gt $Now.ToUniversalTime())
 }
 
 function Test-KillablePortOwner {
@@ -664,6 +677,27 @@ function Enter-DnsEmergency {
     Set-StateValue 'Emergency' '1'
 }
 
+function Clear-DnsCacheNow { ipconfig /flushdns | Out-Null }
+
+function Test-SiteBlockInstalled {
+    <# True when gb sites was run on this PC: our service exists and adapters have a saved DNS to go back to. #>
+    return [bool]((Get-Service AdGuardHome -ErrorAction SilentlyContinue) -and (Get-SavedDnsGuids).Count -gt 0)
+}
+
+function Suspend-GameBlock {
+    <# gb unblock: previous DNS until $Until. Uses the emergency mode, which the watchdog already knows how to leave. #>
+    param([string] $Until)
+    if (-not (Test-Paused $Until)) { throw "-PauseUntil '$Until' is not a time in the future." }
+    if (-not (Test-SiteBlockInstalled)) { Write-Host 'Sites: not blocked on this PC.'; return }
+    $before = Get-StateValue 'UnblockUntil'
+    Set-StateValue 'UnblockUntil' $Until
+    # an older local watchdog does not know about the pause and would switch back within 5 minutes
+    try { Install-Watchdog } catch { Set-StateValue 'UnblockUntil' $before; throw }
+    Enter-DnsEmergency
+    Clear-DnsCacheNow
+    Write-Host 'Sites: unblocked. Restart the browser if a site still does not open.'
+}
+
 function Set-AdapterDnsToAdGuard {
     param($Targets)
     foreach ($t in $Targets) {
@@ -921,6 +955,14 @@ function Invoke-Watchdog {
     <# One local pass: never downloads anything, logs only when something happens. #>
     if (-not (Test-Path $StateKey)) { return }   # gb was never installed here
 
+    # 0. gb unblock: keep the previous DNS until its end time, then go on as after an emergency
+    $until = Get-StateValue 'UnblockUntil'
+    if (Test-Paused $until) {
+        if (Test-AdaptersSwitched (Get-SavedDnsGuids)) { Enter-DnsEmergency }   # a run that started before the pause switched back
+        return
+    }
+    if ($until) { Set-StateValue 'UnblockUntil' ''; Write-WatchdogLog 'gb unblock is over' }
+
     $killed = Stop-PortSquatters
     if ($killed -gt 0) { Write-WatchdogLog "stopped $killed user process(es) holding port 53" }
 
@@ -955,6 +997,7 @@ function Invoke-Watchdog {
             Set-AdapterDnsToAdGuard $targets
             Set-StateValue 'Emergency' '0'; Set-StateValue 'UpstreamFails' '0'
             $emergency = $false
+            Clear-DnsCacheNow   # addresses of blocked sites looked up without the filter
             Write-WatchdogLog 'AdGuard is healthy again: DNS switched back to it'
         }
         'RefreshUpstream' {
@@ -1036,6 +1079,12 @@ function Invoke-GameBlock {
         return
     }
 
+    if ($PauseUntil) { Suspend-GameBlock $PauseUntil; return }
+    if ($FromTask -and (Test-Paused (Get-StateValue 'UnblockUntil'))) {
+        Write-Host 'gb unblock is active: nothing changed, the lists are updated on the next run.'
+        return
+    }
+
     if ($RequestedAdGuardVersion -and -not (Test-AdGuardVersionFormat $RequestedAdGuardVersion)) {
         throw "-AdGuardVersion '$RequestedAdGuardVersion' is not a release tag like v1.2.3."
     }
@@ -1091,7 +1140,12 @@ function Invoke-GameBlock {
     Set-StateValue 'Upstream' ($upstream -join ',')
 
     # 4. switch the adapters, remove the old block (one flush)
+    if ($FromTask -and (Test-Paused (Get-StateValue 'UnblockUntil'))) {   # gb unblock was run while the lists were downloading
+        Write-Host 'gb unblock is active: DNS not switched.'
+        return
+    }
     Save-AdapterDns $targets
+    Set-StateValue 'UnblockUntil' ''   # gb sites ends gb unblock
     Set-AdapterDnsToAdGuard $targets
     Set-StateValue 'Emergency' '0'; Set-StateValue 'UpstreamFails' '0'
     } catch {
