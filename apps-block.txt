@@ -39,6 +39,17 @@ path: %OSDRIVE%\Games\Tanki\*
 path: %OSDRIVE%\Users\*\wgc.exe
 path: %OSDRIVE%\Users\*\WorldOfTanks.exe
 
+# --- Counter-Strike поза Steam: за назвою файлу в будь-якій теці диска C: ---
+# hl.exe — CS 1.6 (і Half-Life), hl2.exe — CS: Source (і Half-Life 2, Garry's Mod)
+path: %OSDRIVE%\*\hl.exe
+path: %OSDRIVE%\*\hl2.exe
+path: %OSDRIVE%\*\cstrike.exe
+path: %OSDRIVE%\*\cstrike_win64.exe
+path: %OSDRIVE%\*\csgo.exe
+path: %OSDRIVE%\*\cs2.exe
+# теки й інсталятори, назва яких починається з Counter-Strike
+path: %OSDRIVE%\*\Counter-Strike*
+
 # --- Додаткові блокування DESKTOP-B37TR6S ---
 
 # Roblox — всі підписані застосунки Roblox

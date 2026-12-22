@@ -200,6 +200,19 @@ io-games.io
 iogames.fun
 iogames.live
 
+# Counter-Strike: будь-яка адреса з counterstrike / counter-strike у назві, CS у браузері, сайти зі збірками 1.6
+# (Steam, faceit, hltv і csgo-сайти вже є в UT1)
+/counter-?strike/
+play-cs.com
+playcs.io
+csdownload.net
+cs16download.com
+cs16.com.ua
+cs-bg.info
+cs-strikez.org
+csgoclicker.net
+case-clicker.com
+
 # --- Хмарні ігри: Roblox і Minecraft прямо в браузері ---
 easyfun.gg
 
