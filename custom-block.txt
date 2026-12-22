@@ -77,6 +77,8 @@ igry.net
 igry.com.ua
 igri.net
 igri.com.ua
+# igru / igry / igri у будь-якій зоні (igru.net.ua, igry.net.ua), але не частина слова (tigri.com)
+/(^|\.)ig(ru|ry|ri)\./
 ufra.com.ua
 crazygames.com.ua
 retakes.io
