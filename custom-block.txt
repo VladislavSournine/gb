@@ -170,6 +170,36 @@ invokergame.com
 invoker-trainer.com
 playgama.com
 
+# Pudge Wars (Dota 2) у браузері: будь-яка адреса з pudgewars / pudge-wars у назві (зокрема pudgewars.io)
+/pudge-?wars/
+
+# схожі онлайн-ігри .io, яких немає в UT1 (agar, slither, krunker, moomoo, surviv та ін. вже є там)
+survev.io
+suroi.io
+arras.io
+florr.io
+wormate.io
+littlebigsnake.com
+superhex.io
+stabfish.io
+stabfish2.io
+braains.io
+lordz.io
+foes.io
+dynast.io
+battledudes.io
+buildroyale.io
+narrow.one
+repuls.io
+bloxd.io
+miniblox.io
+vectaria.io
+modd.io
+# каталоги .io-ігор
+io-games.io
+iogames.fun
+iogames.live
+
 # --- Хмарні ігри: Roblox і Minecraft прямо в браузері ---
 easyfun.gg
 
