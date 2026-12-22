@@ -20,6 +20,11 @@ Assert-Equal 'map: case-insensitive' 'block-apps.ps1' (Get-GbScript 'APPS')
 Assert-Equal 'map: unknown -> null' $null (Get-GbScript 'hack')
 Assert-Equal 'map: empty -> null'   $null (Get-GbScript '')
 
+# --- "gb" alone lists the commands before the administrator check (a separate process, as gb.cmd runs it)
+$help = (& (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/../gb.ps1" 2>&1 | Out-String)
+foreach ($k in $Commands.Keys) { Assert-Equal "help: lists gb $k" $true $help.Contains("gb $k") }
+Assert-Equal 'help: no administrator error' $false $help.Contains('as Administrator.')
+
 # --- arguments are forwarded with parameter names intact; "-Extra a,b" from cmd.exe becomes an array
 # Invoke-Probe splits its args exactly like Invoke-Gb; the probe script has a positional [string[]] first
 # parameter like block-games.ps1, so a stray $null argument would show up as List=1.

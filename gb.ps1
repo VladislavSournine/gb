@@ -75,6 +75,7 @@ function Invoke-Gb {
 
 # Run unless dot-sourced (tests dot-source the file to load the functions only).
 if ($MyInvocation.InvocationName -ne '.') {
+    if ($args.Count -eq 0) { Show-GbHelp; exit 0 }   # the list of commands needs no administrator rights
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { Write-Host 'gb: run PowerShell as Administrator.' -ForegroundColor Red; exit 1 }
