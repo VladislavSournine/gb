@@ -25,6 +25,9 @@ $help = (& (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/../gb.ps1
 foreach ($k in $Commands.Keys) { Assert-Equal "help: lists gb $k" $true $help.Contains("gb $k") }
 Assert-Equal 'help: no administrator error' $false $help.Contains('as Administrator.')
 
+$help2 = (& (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/../gb.ps1" help 2>&1 | Out-String)
+Assert-Equal 'help: "gb help" shows the same list' $help $help2
+
 # --- arguments are forwarded with parameter names intact; "-Extra a,b" from cmd.exe becomes an array
 # Invoke-Probe splits its args exactly like Invoke-Gb; the probe script has a positional [string[]] first
 # parameter like block-games.ps1, so a stray $null argument would show up as List=1.

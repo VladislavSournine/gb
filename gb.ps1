@@ -11,6 +11,7 @@ $RepoBase   = 'https://raw.githubusercontent.com/VladislavSournine/gb/main'
 $InstallDir = "$env:ProgramFiles\SysTools"
 $ShimPath   = "$env:SystemRoot\gb.cmd"
 $Commands   = [ordered]@{ sites = 'block-games.ps1'; apps = 'block-apps.ps1'; find = 'find-games.ps1'; unblock = 'unblock.ps1' }
+$HelpWords   = @('help', '-h', '-?', '/?')
 $ArrayParams = @('-Extra', '-ListUrl')   # [string[]] parameters of the scripts
 
 function Get-GbScript {
@@ -46,6 +47,7 @@ gb - game block (run in PowerShell as Administrator)
   gb unblock -Cancel       block them again now
   gb find [-All] [-OutDir E:\]   find installed games (changes nothing)
   gb uninstall             remove the gb command from this PC
+  gb help                  this list
 
 All parameters of the scripts work, see README in the repo.
 '@
@@ -62,7 +64,7 @@ function Invoke-Gb {
     $file = Get-GbScript $name
     if (-not $file) {
         Show-GbHelp
-        if ($name -and $name -notin @('help', '-h', '-?', '/?')) { Write-Host "Unknown command: $name" -ForegroundColor Red; exit 1 }
+        if ($name -and $name -notin $HelpWords) { Write-Host "Unknown command: $name" -ForegroundColor Red; exit 1 }
         return
     }
 
@@ -75,7 +77,7 @@ function Invoke-Gb {
 
 # Run unless dot-sourced (tests dot-source the file to load the functions only).
 if ($MyInvocation.InvocationName -ne '.') {
-    if ($args.Count -eq 0) { Show-GbHelp; exit 0 }   # the list of commands needs no administrator rights
+    if ($args.Count -eq 0 -or $args[0] -in $HelpWords) { Show-GbHelp; exit 0 }   # the list of commands needs no administrator rights
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { Write-Host 'gb: run PowerShell as Administrator.' -ForegroundColor Red; exit 1 }
