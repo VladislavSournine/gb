@@ -30,6 +30,11 @@ path: %PROGRAMFILES%\Ubisoft\*
 path: %PROGRAMFILES%\Battle.net\*
 path: %OSDRIVE%\XboxGames\*
 
+# --- Steam у будь-якій теці: усе, що підписав Valve (клієнт, інсталятор навіть перейменований, CS2, Dota 2), і всі ігри з бібліотек Steam на C: ---
+publisher: O=VALVE CORP., L=BELLEVUE, S=WASHINGTON, C=US | *
+path: %OSDRIVE%\*\steam.exe
+path: %OSDRIVE%\*\steamapps\*
+
 # --- World of Tanks: Wargaming Game Center, Lesta Game Center («Мир танков») і стандартні теки гри ---
 path: %OSDRIVE%\ProgramData\Wargaming.net\*
 path: %OSDRIVE%\ProgramData\Lesta\*
@@ -49,6 +54,33 @@ path: %OSDRIVE%\*\csgo.exe
 path: %OSDRIVE%\*\cs2.exe
 # теки й інсталятори, назва яких починається з Counter-Strike
 path: %OSDRIVE%\*\Counter-Strike*
+
+# --- FACEIT і схожі ігрові платформи: теки й інсталятори, назва яких починається з цих слів ---
+# Спершу видали програму, потім застосовуй правила: її деінсталятор теж блокується.
+path: %OSDRIVE%\*\FACEIT*
+path: %OSDRIVE%\*\ESEA*
+path: %OSDRIVE%\*\Esportal*
+path: %PROGRAMFILES%\GOG Galaxy\*
+path: %PROGRAMFILES%\Rockstar Games\*
+
+# --- Gunship / Angel of Death і схожі військові симулятори (War Thunder) ---
+path: %OSDRIVE%\*\Gunship*
+path: %OSDRIVE%\*\AngelOfDeath*
+path: %OSDRIVE%\*\Angel of Death*
+path: %OSDRIVE%\*\WarThunder*
+
+# --- Інсталятори ігор (.exe) за назвою файлу, у будь-якій теці диска C: ---
+# Перейменований файл пройде; повна заборона встановлення для учнів — режим -Strict.
+path: %OSDRIVE%\*\SteamSetup*
+path: %OSDRIVE%\*\RobloxPlayer*
+path: %OSDRIVE%\*\TLauncher*
+path: %OSDRIVE%\*\MinecraftInstaller*
+path: %OSDRIVE%\*\Battle.net-Setup*
+path: %OSDRIVE%\*\EAappInstaller*
+path: %OSDRIVE%\*\UbisoftConnectInstaller*
+path: %OSDRIVE%\*\GOG_Galaxy*
+path: %OSDRIVE%\*\Install VALORANT*
+path: %OSDRIVE%\*\Install League of Legends*
 
 # --- Додаткові блокування DESKTOP-B37TR6S ---
 

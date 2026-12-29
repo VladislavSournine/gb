@@ -22,6 +22,7 @@
       -Strict   allow list: only Windows and Program Files run for everyone; administrators
                 run anything. Every program a student put into AppData, Downloads, Desktop,
                 a USB stick etc. is blocked, plus the listed programs.
+                Installer packages (.msi) are blocked there too.
       -AuditOnly  nothing is blocked, AppLocker only writes to the event log what it WOULD
                 block (Event Viewer > Applications and Services > Microsoft > Windows >
                 AppLocker > EXE and DLL). Good for a first test.
@@ -163,6 +164,15 @@ function New-AppLockerPolicyXml {
     foreach ($r in $Rules) {
         if ($r.Type -eq 'path')      { Add-Rule $exe 'FilePathRule'      "Block: $($r.Path)"                    $SidEveryone 'Deny' @{ Path = $r.Path } }
         if ($r.Type -eq 'publisher') { Add-Rule $exe 'FilePublisherRule' "Block: $($r.Publisher) | $($r.Product)" $SidEveryone 'Deny' @{ Publisher = $r.Publisher; Product = $r.Product } }
+    }
+
+    # --- Windows Installer files (.msi, .msp): in strict mode students cannot install from Downloads, Desktop or USB
+    if ($Strict) {
+        $msi = $doc.CreateElement('RuleCollection'); $msi.SetAttribute('Type', 'Msi'); $msi.SetAttribute('EnforcementMode', $mode)
+        [void]$doc.DocumentElement.AppendChild($msi)
+        Add-Rule $msi 'FilePathRule' 'Allow: Windows Installer cache' $SidEveryone 'Allow' @{ Path = '%WINDIR%\Installer\*' }
+        Add-Rule $msi 'FilePathRule' 'Allow: Program Files'           $SidEveryone 'Allow' @{ Path = '%PROGRAMFILES%\*' }
+        Add-Rule $msi 'FilePathRule' 'Allow: Administrators'          $SidAdmins   'Allow' @{ Path = '*' }
     }
 
     # --- Packaged apps (Microsoft Store, Settings, Calculator...). ALWAYS present: while Exe rules are

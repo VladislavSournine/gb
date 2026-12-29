@@ -163,6 +163,15 @@ Assert-Equal 'xml: appx allow-all ALWAYS present (else Settings/Store apps get b
 $xs = [xml](New-AppLockerPolicyXml -Rules @($rules[0]) -Strict)
 $allows = @(($xs.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Exe').FilePathRule | Where-Object Action -eq 'Allow' | ForEach-Object { "$($_.UserOrGroupSid) $($_.Conditions.FilePathCondition.Path)" })
 Assert-Equal 'xml: strict allow rules' @('S-1-1-0 %WINDIR%\*', 'S-1-1-0 %PROGRAMFILES%\*', 'S-1-5-32-544 *') $allows
+$msi = $xs.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Msi'
+$msiRules = @($msi.FilePathRule | ForEach-Object { "$($_.Action) $($_.UserOrGroupSid) $($_.Conditions.FilePathCondition.Path)" })
+Assert-Equal 'xml: strict msi enforced' 'Enabled' $msi.EnforcementMode
+Assert-Equal 'xml: strict msi rules' @('Allow S-1-1-0 %WINDIR%\Installer\*', 'Allow S-1-1-0 %PROGRAMFILES%\*', 'Allow S-1-5-32-544 *') $msiRules
+Assert-Equal 'xml: no msi collection without -Strict' 0 @($x.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Msi').Count
+$xsa = [xml](New-AppLockerPolicyXml -Rules @($rules[0]) -Strict -AuditOnly)
+Assert-Equal 'xml: strict audit msi' 'AuditOnly' ($xsa.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Msi').EnforcementMode
+$strictIds = @($xs.SelectNodes('//*[@Id]') | ForEach-Object { $_.Id })
+Assert-Equal 'xml: strict rule ids unique' $strictIds.Count @($strictIds | Sort-Object -Unique).Count
 
 $allowRule = ConvertFrom-RuleLine 'allow: %OSDRIVE%\Users\*\Documents\UnityProjects\*'
 $xs2 = [xml](New-AppLockerPolicyXml -Rules @($rules[0], $allowRule) -Strict)

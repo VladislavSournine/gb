@@ -214,6 +214,14 @@ cs-bg.info
 cs-strikez.org
 csgoclicker.net
 case-clicker.com
+# ігри про дрифт у браузері
+drifted.com
+# FACEIT: сервер, з якого качається FACEIT AC (faceit.com є в UT1), і схожі платформи
+faceit-cdn.net
+esea.net
+esportal.com
+# War Thunder: лаунчер і файли гри (warthunder.com є в UT1)
+gaijin.net
 
 # --- Хмарні ігри: Roblox і Minecraft прямо в браузері ---
 easyfun.gg
