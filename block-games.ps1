@@ -12,6 +12,7 @@
     adapters to it. The old settings of the adapters are saved and restored by -Remove.
     The old block (the GAME-BLOCK section in hosts, our NRPT zone rules) is removed.
     DNS-over-HTTPS is disabled in Chrome / Edge / Firefox so browsers cannot bypass the filter.
+    Extensions in Chrome / Edge are blocked (installed ones are turned off), except allow-extensions.txt.
 
     A normal run also installs the scheduled task "GameBlock", which re-runs the
     LATEST version of this script from GitHub at every Windows startup and once
@@ -37,7 +38,7 @@
     Additional domains to block on top of the lists, e.g. -Extra roblox.com,epicgames.com
 
 .PARAMETER Remove
-    Remove AdGuard Home, the scheduled tasks, the browser DNS-over-HTTPS policies and any old hosts/zone
+    Remove AdGuard Home, the scheduled tasks, the browser policies (DNS-over-HTTPS, extensions) and any old hosts/zone
     rules, and restore the DNS settings the adapters had before.
 
 .PARAMETER NoAutoUpdate
@@ -60,7 +61,7 @@
     The watchdog switches back to AdGuard after it; a normal run of this script ends the pause at once.
 
 .PARAMETER SkipBrowserPolicy
-    Do not touch browser DNS-over-HTTPS policies.
+    Do not touch browser policies (DNS-over-HTTPS, extensions).
 
 .EXAMPLE
     # Install on a school PC (PowerShell as Administrator):
@@ -98,6 +99,7 @@ try { $script:SelfText = $MyInvocation.MyCommand.ScriptBlock.ToString() } catch 
 
 $RequestedAdGuardVersion = $AdGuardVersion   # the pinned constant below reuses this name
 $ScriptUrl   = 'https://raw.githubusercontent.com/VladislavSournine/gb/main/block-games.ps1'
+$ExtensionAllowUrl = 'https://raw.githubusercontent.com/VladislavSournine/gb/main/allow-extensions.txt'
 $TaskName    = 'GameBlock'
 $LogDir      = "$env:ProgramData\GameBlock"
 $MarkerBegin = '# >>> GAME-BLOCK BEGIN (managed by block-games.ps1, do not edit) >>>'
@@ -425,6 +427,39 @@ function Set-BrowserDohPolicy {
             if (-not (Test-Path $p.Path)) { New-Item -Path $p.Path -Force | Out-Null }
             New-ItemProperty -Path $p.Path -Name $p.Name -Value $p.Value -PropertyType $p.Type -Force | Out-Null
         }
+    }
+}
+
+function ConvertTo-ExtensionIds {
+    <# allow-extensions.txt lines (an extension ID or a store link with it) -> sorted unique IDs. Bad lines are skipped with a warning. #>
+    param([string[]] $Lines)
+    $ids = foreach ($line in $Lines) {
+        $l = "$line".Trim() -replace '(^|\s+)#.*$', ''
+        if ($l -eq '') { continue }
+        $m = [regex]::Match($l.ToLowerInvariant(), '(?<![a-z0-9])[a-p]{32}(?![a-z0-9])')
+        if ($m.Success) { $m.Value } else { Write-Warning "allow-extensions.txt: no extension ID, line skipped: $l" }
+    }
+    return ,[string[]]@($ids | Sort-Object -Unique)
+}
+
+function Set-BrowserExtensionPolicy {
+    <# Chrome and Edge: nobody can install extensions and installed ones are turned off, except $AllowIds. -Restore lifts it. #>
+    param([string[]] $AllowIds = @(), [switch] $Restore)
+    foreach ($browser in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
+        $block = "$browser\ExtensionInstallBlocklist"; $allow = "$browser\ExtensionInstallAllowlist"
+        if (Test-Path $allow) { Remove-Item -Path $allow -Recurse -Force }   # no IDs left from an older list
+        if ($Restore) {
+            if (Test-Path $block) { Remove-Item -Path $block -Recurse -Force }
+            continue
+        }
+        if ($AllowIds.Count -gt 0) {
+            New-Item -Path $allow -Force | Out-Null
+            for ($i = 0; $i -lt $AllowIds.Count; $i++) {
+                New-ItemProperty -Path $allow -Name "$($i + 1)" -Value $AllowIds[$i] -PropertyType String -Force | Out-Null
+            }
+        }
+        if (-not (Test-Path $block)) { New-Item -Path $block -Force | Out-Null }
+        New-ItemProperty -Path $block -Name '1' -Value '*' -PropertyType String -Force | Out-Null
     }
 }
 
@@ -1073,7 +1108,7 @@ function Invoke-GameBlock {
         if ((Get-SavedDnsGuids).Count -eq 0) { Remove-Item -Path $StateKey -Recurse -Force -ErrorAction SilentlyContinue }
         else { Write-Warning 'Some adapters could not be restored; their saved DNS is kept in the state key.' }
         [void](Remove-OldHostsBlock); [void](Remove-TldBlock)
-        if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy -Restore }
+        if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy -Restore; Set-BrowserExtensionPolicy -Restore }
         ipconfig /flushdns | Out-Null
         Write-Host 'Game block removed, DNS settings restored.' -ForegroundColor Green
         return
@@ -1115,6 +1150,11 @@ function Invoke-GameBlock {
     if ($TldUrl) {
         Write-Host "$(Get-Date -Format HH:mm:ss) Downloading blocked zones: $TldUrl"
         $zones = ConvertTo-TldNamespaces ((Get-ListText -Url $TldUrl -Attempts $attempts) -split "`r?`n")
+    }
+    $extensionIds = @()
+    if (-not $SkipBrowserPolicy) {
+        Write-Host "Downloading allowed browser extensions: $ExtensionAllowUrl"
+        $extensionIds = ConvertTo-ExtensionIds ((Get-ListText -Url $ExtensionAllowUrl -Attempts $attempts) -split "`r?`n")
     }
     Write-Host "$(Get-Date -Format HH:mm:ss) Processing..."
     $rules = ConvertTo-AdGuardRules -Lines $lines.ToArray() -Allow $allow -Zones $zones
@@ -1160,7 +1200,7 @@ function Invoke-GameBlock {
     if (Remove-OldHostsBlock) { $flush = $true }
     if (Remove-TldBlock)      { $flush = $true }
     if ($flush) { ipconfig /flushdns | Out-Null }
-    if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy }
+    if (-not $SkipBrowserPolicy) { Set-BrowserDohPolicy; Set-BrowserExtensionPolicy -AllowIds $extensionIds }
 
     if ($FromTask)         { }                          # the task must not re-register itself
     elseif ($NoAutoUpdate) { Uninstall-GameBlockTask }

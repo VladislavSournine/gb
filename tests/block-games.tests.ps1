@@ -254,5 +254,32 @@ Assert-Equal 'watchdog: pause over -> blocks again' 'squatters,adguard,flush' ($
 Assert-Equal 'watchdog: pause over -> state cleared' '|0' "$($state['UnblockUntil'])|$($state['Emergency'])"
 Remove-Item Function:Test-Path
 
+# --- browser extensions: allow list parsing, then the policy with the registry replaced by stubs
+$idA = 'ghbmnnjooekpmoecnnnilnnbdlolhkhi'; $idB = 'cjpalhdlnbpafiamejdnhcphjbkeiagm'
+$ids = ConvertTo-ExtensionIds @('# comment', '', $idA, "https://chromewebstore.google.com/detail/ublock-origin/$idB  # ads", $idA.ToUpper(), $null, "# $idB")
+Assert-Equal 'ext: ids and store links, unique, sorted' "$idB,$idA" ($ids -join ',')
+Assert-Equal 'ext: bad lines skipped' 0 (ConvertTo-ExtensionIds @('ublock', '*', "x$idA", ($idA + 'a')) 3>$null).Count
+Assert-Equal 'ext: bad line warns' 1 @(ConvertTo-ExtensionIds @('ublock') 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] }).Count
+$shippedExt = @(Get-Content "$PSScriptRoot/../allow-extensions.txt")
+Assert-Equal 'ext: shipped allow list is valid' 0 @(ConvertTo-ExtensionIds $shippedExt 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] }).Count
+
+$reg = @{}
+function Test-Path { param($Path) $reg.ContainsKey($Path) }
+function New-Item { param($Path, [switch] $Force) $reg[$Path] = @{} }
+function Remove-Item { param($Path, [switch] $Recurse, [switch] $Force) $reg.Remove($Path) }
+function New-ItemProperty { param($Path, $Name, $Value, $PropertyType, [switch] $Force) $reg[$Path]["$Name"] = $Value }
+$chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+Set-BrowserExtensionPolicy -AllowIds @($idA, $idB)
+Set-BrowserExtensionPolicy -AllowIds @($idB)
+foreach ($b in $chrome, $edge) {
+    Assert-Equal "ext: everything blocked in $b" '*' $reg["$b\ExtensionInstallBlocklist"]['1']
+    Assert-Equal "ext: allow list replaced, no stale ids in $b" "1=$idB" (($reg["$b\ExtensionInstallAllowlist"].GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ',')
+}
+Set-BrowserExtensionPolicy -AllowIds @()
+Assert-Equal 'ext: empty allow list -> only the block' "$chrome\ExtensionInstallBlocklist,$edge\ExtensionInstallBlocklist" (($reg.Keys | Sort-Object) -join ',')
+Set-BrowserExtensionPolicy -Restore
+Assert-Equal 'ext: -Restore removes the policy' 0 $reg.Count
+foreach ($f in 'Test-Path', 'New-Item', 'New-ItemProperty', 'Remove-Item') { Microsoft.PowerShell.Management\Remove-Item "Function:$f" }
+
 if ($script:failed) { Write-Host "$script:failed test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All tests passed' -ForegroundColor Green

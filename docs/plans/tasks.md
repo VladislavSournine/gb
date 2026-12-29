@@ -22,4 +22,4 @@ Plan: `docs/superpowers/plans/2026-11-28-adguard-windows.md`
 - `gb add <url>`: prefilled GitHub issue form + Action → `custom-block.txt`
 - `gb check`: BitLocker, student admin rights, exe from user folders
 - macOS version (separate rules: Roblox allowed)
-- Chrome/Edge VPN-extension policy (`ExtensionInstallBlocklist`)
+- Firefox / Opera / Brave: block extensions there too (Chrome and Edge are done: `Set-BrowserExtensionPolicy`)
