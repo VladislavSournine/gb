@@ -94,6 +94,8 @@ games.io
 # Geometry Dash Lite і копії (частина вже є в UT1)
 # будь-яка адреса з geometrydash / geometry-dash / geometrylite / geometryvibes у назві (правила AdGuard /regex/)
 /geometry-?dash/
+# geodash / geo-dash у назві, крім geodashboard (карти й панелі даних)
+/geo-?dash([^b]|b[^o])/
 /geometry-?lite/
 /geometry-?vibes/
 geometrydashlite.io
