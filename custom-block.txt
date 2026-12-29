@@ -157,8 +157,10 @@ devvyyxyz.itch.io
 akylyar.itch.io
 andrel3tra.itch.io
 murgee.com
-# MSN Play (msn.com/play): сама сторінка на www.msn.com (її не чіпаємо — там новини і стартова Edge),
-# але ігри вантажаться з *.cdn.msnfun.com і серверів розробників
+# MSN Play (msn.com/play): закрито весь сайт www.msn.com (разом із новинами) і сервери, з яких вантажаться ігри.
+# Просто msn.com не писати: це заблокує й ntp.msn.com — нову вкладку Edge
+www.msn.com
+play.msn.com
 msnfun.com
 zone.msn.com
 games.msn.com
