@@ -94,6 +94,13 @@ webcammictest.com
 /(^|[.-])(online-?)?mic-?(test|check)/
 /(microphone|camera)-?test/
 myinstants.com
+# піаніно в браузері: virtualpiano, onlinepiano, multiplayerpiano, autopiano, pianotiles у будь-якій зоні
+# (onlinepianist.com і musicca.com — уроки музики, їх не чіпаємо)
+/(virtual|online|multiplayer|auto)-?piano([^a-z]|sheets)/
+/piano-?tiles/
+pianoverse.net
+virtualdrumming.com
+recursivearts.com
 am.net.ua
 games.io
 # Geometry Dash Lite і копії (частина вже є в UT1)
