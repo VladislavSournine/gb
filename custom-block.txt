@@ -153,6 +153,12 @@ en.y8.com
 # автоклікери: будь-яка адреса з autoclicker / auto-clicker / mouseclicker / mouse-clicker у назві + сторінки на itch.io
 /auto-?clicker/
 /mouse-?clicker/
+# тести швидкості кліків (CPS): cpstest, cps-check, clickspeedtest, jitterclick, kohiclick тощо
+/cps-?(test|check|counter)/
+/click-?speed/
+/(jitter|kohi|butterfly)-?click/
+/clicks-?per-?second/
+clickertest.com
 francescocode.itch.io
 linuipis.itch.io
 devvyyxyz.itch.io
