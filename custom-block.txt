@@ -88,6 +88,11 @@ easy-games.io
 easy-game.io
 pranx.com
 webcammictest.com
+# тести вебкамери й мікрофона: будь-яка адреса з webcamtest, testwebcam, mictest, miccheck, cameratest тощо у назві
+/web-?cam-?(mic-?)?(test|check)/
+/(test|check)-?(my-?)?web-?cam/
+/(^|[.-])(online-?)?mic-?(test|check)/
+/(microphone|camera)-?test/
 myinstants.com
 am.net.ua
 games.io
