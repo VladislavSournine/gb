@@ -94,6 +94,18 @@ webcammictest.com
 /(^|[.-])(online-?)?mic-?(test|check)/
 /(microphone|camera)-?test/
 myinstants.com
+# ШІ-конструктори ігор із каталогами готових ігор у браузері
+tesana.com
+tesana.ai
+tesana.app
+rosebud.ai
+astrocade.com
+astrocade.ai
+websim.com
+websim.ai
+upit.com
+jabali.ai
+gambo.ai
 # піаніно в браузері: virtualpiano, onlinepiano, multiplayerpiano, autopiano, pianotiles у будь-якій зоні
 # (onlinepianist.com і musicca.com — уроки музики, їх не чіпаємо)
 /(virtual|online|multiplayer|auto)-?piano([^a-z]|sheets)/
