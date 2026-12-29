@@ -229,6 +229,7 @@ cs-bg.info
 cs-strikez.org
 csgoclicker.net
 case-clicker.com
+upgrader.vip
 # ігри про дрифт у браузері
 drifted.com
 # FACEIT: сервер, з якого качається FACEIT AC (faceit.com є в UT1), і схожі платформи
